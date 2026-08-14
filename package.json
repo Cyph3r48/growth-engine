@@ -1,0 +1,25 @@
+{
+  "name": "growth-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "dev:up": "docker compose -f docker-compose.dev.yml up -d",
+    "dev:down": "docker compose -f docker-compose.dev.yml down",
+    "migrate": "npm run migrate -w @growth-engine/core",
+    "seed": "npm run seed -w @growth-engine/core",
+    "discover": "npm run discover -w @growth-engine/core",
+    "api": "npm run dev -w @growth-engine/api",
+    "mcp": "npm run dev -w @growth-engine/mcp",
+    "worker": "npm run dev -w @growth-engine/worker",
+    "dashboard": "npm run dev -w @growth-engine/dashboard",
+    "typecheck": "tsc --build --verbose"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.0"
+  },
+  "engines": { "node": ">=20" }
+}

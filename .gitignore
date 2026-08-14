@@ -1,0 +1,78 @@
+# --- dependencies ------------------------------------------------------------
+node_modules/
+.pnp
+.pnp.js
+.yarn/
+
+# --- environment & secrets ---------------------------------------------------
+# Never commit a key. .env.example is the only env file that belongs in git.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+token.json
+service-account*.json
+gmail-oauth*.json
+
+# --- build output ------------------------------------------------------------
+dist/
+build/
+out/
+.next/
+.turbo/
+*.tsbuildinfo
+
+# --- Remotion / media --------------------------------------------------------
+# Rendered audits and generated narration are artifacts, not source. They live
+# on the render box and get served from VPS2 — never in the repo.
+packages/video/out/
+packages/video/public/audio/
+packages/video/public/*.mp4
+packages/video/.tmp/
+*.mp4
+*.mov
+*.mp3
+*.wav
+!packages/video/public/.gitkeep
+
+# --- local data --------------------------------------------------------------
+# Real business records, scraped payloads and lead lists stay off GitHub.
+data/local/
+data/*.json
+!data/*.example.json
+*.csv
+!*.example.csv
+*.sqlite
+*.db
+pgdata/
+qdrant_storage/
+
+# --- logs & runtime ----------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-error.log*
+pids/
+*.pid
+
+# --- testing -----------------------------------------------------------------
+coverage/
+.nyc_output/
+
+# --- editors & OS ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.example.json
+*.swp
+*~
+
+# --- Claude Code -------------------------------------------------------------
+# CLAUDE.md IS committed — it's shared project context.
+# Auto memory and local overrides are not.
+CLAUDE.local.md
+.claude/settings.local.json
