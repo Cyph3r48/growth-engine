@@ -15,6 +15,9 @@ const TIMEOUT_MS = 8_000;
 /** Widget markers live in <head> and early script tags; no need to read a whole page. */
 const MAX_BYTES = 512_000;
 
+/** A copyright line this far behind means nobody has touched the footer in years. */
+const STALE_COPYRIGHT_YEARS = 2;
+
 const USER_AGENT =
   'GrowthEngine-AuditBot/0.1 (+audit research; no contact)';
 
@@ -41,11 +44,53 @@ const CHAT_SIGNATURES: Record<string, RegExp> = {
 
 const VIEWPORT = /<meta[^>]+name\s*=\s*["']?viewport["']?/i;
 
+/**
+ * Age signals. "Has a website" is a near-useless filter — in a competitive market
+ * everyone has one. What matters is whether it still does any work, and a site last
+ * touched in 2015 is a bigger opportunity than no site at all, because the owner
+ * already believes in having one.
+ *
+ * Everything here is inferred from markup we already fetched. None of it is proof; a
+ * careful operator still looks. Each hit is recorded by name so the dashboard can show
+ * *why* a site was called stale rather than just asserting it.
+ */
+const LEGACY_MARKUP: Record<string, RegExp> = {
+  table_layout: /<table[^>]+(?:cellpadding|cellspacing|border\s*=)/i,
+  font_tag: /<font[\s>]/i,
+  center_tag: /<center[\s>]/i,
+  marquee: /<marquee[\s>]/i,
+  frameset: /<frameset[\s>]/i,
+  xhtml_doctype: /<!DOCTYPE[^>]+XHTML/i,
+  old_jquery: /jquery[/-]?1\.\d+(\.\d+)?(\.min)?\.js/i,
+  flash: /\.swf\b|application\/x-shockwave-flash/i,
+};
+
+/** Page builders that date a site by their mere presence. */
+const ANCIENT_GENERATORS =
+  /<meta[^>]+name=["']?generator["']?[^>]+content=["']?[^"'>]*(FrontPage|Dreamweaver|GoLive|Publisher|Joomla!? 1\.|Drupal 6|WordPress [1-4]\.)/i;
+
+/** Latest four-digit year that appears next to a copyright mark. */
+function copyrightYear(html: string): number | null {
+  const years: number[] = [];
+  const pattern = /(?:©|&copy;|copyright)\s*(?:&\w+;|\s|\d{4}\s*[-–—]\s*)*(\d{4})/gi;
+  for (let m = pattern.exec(html); m; m = pattern.exec(html)) {
+    const year = Number(m[1]);
+    if (year >= 1995 && year <= new Date().getFullYear() + 1) years.push(year);
+  }
+  return years.length ? Math.max(...years) : null;
+}
+
 export interface WebsiteCheckResult extends WebsiteSignal {
   url: string | null;
   status: number | null;
   detectedWidgets: string[];
   error: string | null;
+  /** Most recent copyright year found, when the footer carries one. */
+  copyrightYear: number | null;
+  /** Named age signals, so a human can see the reasoning rather than trust a verdict. */
+  ageSignals: string[];
+  /** Served over plain http, or redirected there. Modern sites don't. */
+  insecure: boolean;
 }
 
 export async function checkWebsite(url: string | null | undefined): Promise<WebsiteCheckResult> {
@@ -55,9 +100,13 @@ export async function checkWebsite(url: string | null | undefined): Promise<Webs
     reachable: false,
     hasChat: false,
     mobileFriendly: false,
+    stale: false,
     status: null,
     detectedWidgets: [],
     error: null,
+    copyrightYear: null,
+    ageSignals: [],
+    insecure: false,
   };
 
   if (!url) return absent;
@@ -80,13 +129,34 @@ export async function checkWebsite(url: string | null | undefined): Promise<Webs
       .filter(([, pattern]) => pattern.test(html))
       .map(([name]) => name);
 
+    const mobileFriendly = VIEWPORT.test(html);
+    const year = copyrightYear(html);
+    const insecure = response.url.startsWith('http://');
+
+    const ageSignals = Object.entries(LEGACY_MARKUP)
+      .filter(([, pattern]) => pattern.test(html))
+      .map(([name]) => name);
+
+    if (ANCIENT_GENERATORS.test(html)) ageSignals.push('dated_page_builder');
+    if (!mobileFriendly) ageSignals.push('no_viewport_meta');
+    if (insecure) ageSignals.push('no_https');
+    if (year !== null && new Date().getFullYear() - year >= STALE_COPYRIGHT_YEARS) {
+      ageSignals.push(`copyright_${year}`);
+    }
+
     return {
       ...present,
       reachable: true,
       status: response.status,
       hasChat: detectedWidgets.length > 0,
-      mobileFriendly: VIEWPORT.test(html),
+      mobileFriendly,
+      // Two independent signals, not one. A single missing viewport tag on an otherwise
+      // current site isn't enough to tell an owner their site is dated.
+      stale: ageSignals.length >= 2,
       detectedWidgets,
+      copyrightYear: year,
+      ageSignals,
+      insecure,
     };
   } catch (err) {
     // Unreachable is a real signal about the business, not a bug — record it and move on.

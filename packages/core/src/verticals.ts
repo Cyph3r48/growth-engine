@@ -1,4 +1,4 @@
-import { queryOne, currentWorkspaceId } from './db.js';
+import { query, queryOne, currentWorkspaceId } from './db.js';
 import type { Vertical } from './schema.js';
 
 /**
@@ -40,4 +40,68 @@ export class BenchmarksUnverifiedError extends Error {
  */
 export function assertBenchmarksVerified(vertical: Vertical): void {
   if (!vertical.benchmarks_verified) throw new BenchmarksUnverifiedError(vertical.slug);
+}
+
+export interface VerticalOverride {
+  slug: string;
+  scoringWeights?: Record<string, number>;
+  qualifyThreshold?: number;
+  rejectFloor?: number;
+  toneNotes?: string;
+  gapTypes?: string[];
+}
+
+/**
+ * Write a workspace-scoped override of a vertical, inheriting everything not supplied
+ * from the global default.
+ *
+ * This is how a market gets its own tuning. The scoring weights that work in a city
+ * where half the businesses have no website are wrong in one where all of them do, and
+ * the fix is a row, not a code change — that constraint is the whole reason
+ * `scoring_weights` lives in the database.
+ *
+ * Benchmarks are deliberately *not* settable here. A revenue range needs researched,
+ * sourced numbers, and that path stays `npm run verify-vertical`.
+ */
+export async function upsertVerticalOverride(
+  workspaceId: string,
+  input: VerticalOverride,
+): Promise<Vertical> {
+  const base = await getVertical(input.slug);
+
+  const rows = await query<Vertical>(
+    `INSERT INTO verticals
+       (workspace_id, slug, display_name, avg_ticket_usd, monthly_calls, missed_call_rate,
+        close_rate, revenue_method, benchmarks_verified, scoring_weights, qualify_threshold,
+        reject_floor, gap_types, tone_notes, active_offer)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+     ON CONFLICT (workspace_id, slug) WHERE workspace_id IS NOT NULL DO UPDATE SET
+       scoring_weights   = EXCLUDED.scoring_weights,
+       qualify_threshold = EXCLUDED.qualify_threshold,
+       reject_floor      = EXCLUDED.reject_floor,
+       gap_types         = EXCLUDED.gap_types,
+       tone_notes        = EXCLUDED.tone_notes,
+       updated_at        = now()
+     RETURNING *`,
+    [
+      workspaceId,
+      input.slug,
+      base.display_name,
+      // Benchmarks are inherited as-is. If the global default is unverified — and it
+      // ships that way — the override stays unverified too, and audits keep refusing.
+      base.avg_ticket_usd,
+      base.monthly_calls,
+      base.missed_call_rate,
+      base.close_rate,
+      JSON.stringify(base.revenue_method),
+      base.benchmarks_verified,
+      JSON.stringify(input.scoringWeights ?? base.scoring_weights),
+      input.qualifyThreshold ?? base.qualify_threshold,
+      input.rejectFloor ?? base.reject_floor,
+      input.gapTypes ?? base.gap_types,
+      input.toneNotes ?? base.tone_notes,
+      base.active_offer,
+    ],
+  );
+  return rows[0]!;
 }

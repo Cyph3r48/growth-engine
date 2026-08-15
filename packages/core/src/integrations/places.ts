@@ -79,7 +79,7 @@ export interface PlaceResult {
    * calls at all — fixture URLs don't resolve, and scoring every one of them as
    * "website unreachable" made the first run's rankings meaningless.
    */
-  _websiteCheck?: { reachable: boolean; hasChat: boolean; mobileFriendly: boolean };
+  _websiteCheck?: { reachable: boolean; hasChat: boolean; mobileFriendly: boolean; stale?: boolean };
 }
 
 export interface SearchInput {

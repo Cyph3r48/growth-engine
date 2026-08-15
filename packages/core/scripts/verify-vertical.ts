@@ -51,6 +51,16 @@ async function main(): Promise<void> {
       );
     }
 
+    // A placeholder passes the length check and then sits in the database looking
+    // verified — which is exactly the state this whole mechanism exists to prevent.
+    if (/placeholder|todo|tbd|fixme|<source>|xxx/i.test(source)) {
+      throw new Error(
+        'That --source reads like a placeholder. Verifying a vertical is the one step ' +
+          'that lets the system make dollar claims about real businesses; it needs the ' +
+          'actual citations, not a note to fill them in later.',
+      );
+    }
+
     const inputs = {
       monthly_calls: num('calls'),
       missed_call_rate: num('missed-rate'),

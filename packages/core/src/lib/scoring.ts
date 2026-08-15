@@ -17,6 +17,13 @@ export interface WebsiteSignal {
   reachable: boolean;
   hasChat: boolean;
   mobileFriendly: boolean;
+  /**
+   * The site looks years out of date — see `website-check.ts` for the signals.
+   * A dated site is an *opportunity*, not a disqualifier: the owner already believes
+   * in having one, which is a much shorter conversation than convincing someone who
+   * has never had a website at all.
+   */
+  stale: boolean;
 }
 
 export interface ScoreInput {
@@ -102,16 +109,38 @@ export function disqualify(input: ScoreInput): string | null {
 }
 
 /**
- * The cleanest signal in the set. No website at all is the strongest — nothing to
- * compete with and an obvious pitch. An existing chat widget is the weakest: they've
- * either solved it or they're already someone else's client.
+ * How much opportunity there is in their web presence.
+ *
+ * "Has a website" is close to useless on its own — in a competitive market everyone
+ * does, and an early version of this ranked a whole city flat because of it. What
+ * discriminates is whether the site still does any work. A site last touched in 2015
+ * scores near the top: the owner already believes in having one, so the pitch is an
+ * upgrade rather than a conversion, and that is a far shorter conversation.
+ *
+ * A current site with a chat widget stays at the bottom. They either solved this or
+ * they are already someone else's client.
  */
 export function websiteGapScore(site: WebsiteSignal): { score: number; note?: string } {
   if (!site.present) return { score: 100, note: 'no website on file' };
   if (!site.reachable) return { score: 90, note: 'website on file does not resolve' };
-  if (site.hasChat) return { score: 10, note: 'already running a chat widget' };
+
+  if (site.hasChat) {
+    return site.stale
+      ? { score: 45, note: 'has a chat widget, but the site around it looks dated' }
+      : { score: 10, note: 'already running a modern site with a chat widget' };
+  }
+
+  if (site.stale) {
+    return {
+      score: 85,
+      note: site.mobileFriendly
+        ? 'website looks years out of date'
+        : 'website looks years out of date and does not work on a phone',
+    };
+  }
+
   if (!site.mobileFriendly) return { score: 70, note: 'website is not mobile-friendly' };
-  return { score: 55 };
+  return { score: 55, note: 'modern site, but nothing capturing after-hours enquiries' };
 }
 
 export function scoreLead(input: ScoreInput, weights: Record<string, number>): ScoreResult {

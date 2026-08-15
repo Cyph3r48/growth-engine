@@ -15,6 +15,7 @@
     "discover": "npm run discover -w @growth-engine/core --",
     "audit": "npm run audit -w @growth-engine/core --",
     "verify-vertical": "npm run verify-vertical -w @growth-engine/core --",
+    "tune-vertical": "npm run tune-vertical -w @growth-engine/core --",
     "pipeline": "npm run pipeline -w @growth-engine/core --",
     "api": "npm run start -w @growth-engine/api",
     "dashboard": "npm run dev -w @growth-engine/dashboard",

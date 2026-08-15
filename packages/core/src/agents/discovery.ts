@@ -252,7 +252,7 @@ async function scoreAndStore(
   const fields = placeToBusinessFields(place);
   // A fixture declares its own website state; anything real gets fetched.
   const website = place._websiteCheck
-    ? { present: fields.website !== null, ...place._websiteCheck, detectedWidgets: [] }
+    ? { present: fields.website !== null, stale: false, ...place._websiteCheck, detectedWidgets: [] }
     : await checkWebsite(fields.website);
 
   const { score, breakdown, notes } = scoreLead(
@@ -275,6 +275,9 @@ async function scoreAndStore(
       reachable: website.reachable,
       hasChat: website.hasChat,
       mobileFriendly: website.mobileFriendly,
+      stale: website.stale,
+      ageSignals: 'ageSignals' in website ? website.ageSignals : [],
+      copyrightYear: 'copyrightYear' in website ? website.copyrightYear : null,
       detectedWidgets: website.detectedWidgets,
       checkedAt: new Date().toISOString(),
     },

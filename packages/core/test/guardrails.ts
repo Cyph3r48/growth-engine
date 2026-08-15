@@ -29,7 +29,7 @@ import {
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
-import { BenchmarksUnverifiedError } from '../src/verticals.js';
+import { BenchmarksUnverifiedError, getVertical, upsertVerticalOverride } from '../src/verticals.js';
 
 /** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
 const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
@@ -84,6 +84,11 @@ async function verifyForTest(slug: string, opts: { source?: string } = {}): Prom
              480, 320, 0.18, 0.35, $2, true, ARRAY['after_hours_calls'])`,
     [slug, JSON.stringify({ sources: source, inputs: { monthly_calls: 320 } })],
   );
+}
+
+async function workspaceIdOf(slug: string): Promise<string> {
+  const row = await pool.query<{ id: string }>(`SELECT id FROM workspaces WHERE slug = $1`, [slug]);
+  return row.rows[0]!.id;
 }
 
 /** Assert that fn rejects, optionally with a specific error class. */
@@ -408,7 +413,7 @@ async function main(): Promise<void> {
       reviewCount: 57,
       rating: 3.2,
       sampledReviews: [{ rating: 1 }, { rating: 2 }, { rating: 1 }, { rating: 4 }, { rating: 2 }],
-      website: { present: true, reachable: true, hasChat: false, mobileFriendly: true },
+      website: { present: true, reachable: true, hasChat: false, mobileFriendly: true, stale: false },
     };
 
     const result = scoreLead(input, WEIGHTS);
@@ -424,7 +429,7 @@ async function main(): Promise<void> {
         reviewCount: 30,
         rating: 2.4,
         sampledReviews: [],
-        website: { present: false, reachable: false, hasChat: false, mobileFriendly: false },
+        website: { present: false, reachable: false, hasChat: false, mobileFriendly: false, stale: false },
       },
       WEIGHTS,
     );
@@ -434,12 +439,27 @@ async function main(): Promise<void> {
 
   await t('website gap ranks no-site above no-chat above has-chat', async () => {
     const site = (over: Partial<WebsiteSignalShape>) =>
-      websiteGapScore({ present: true, reachable: true, hasChat: false, mobileFriendly: true, ...over }).score;
+      websiteGapScore({ present: true, reachable: true, hasChat: false, mobileFriendly: true, stale: false, ...over }).score;
 
-    assert.equal(websiteGapScore({ present: false, reachable: false, hasChat: false, mobileFriendly: false }).score, 100);
+    assert.equal(websiteGapScore({ present: false, reachable: false, hasChat: false, mobileFriendly: false, stale: false }).score, 100);
     assert.ok(site({ reachable: false }) > site({}), 'a dead site is still a gap');
     assert.ok(site({ mobileFriendly: false }) > site({}));
     assert.ok(site({ hasChat: true }) < site({}), 'already solved is the weakest lead');
+  });
+
+  await t('a dated site outranks a modern one — an upgrade is a shorter sell', async () => {
+    const site = (over: Partial<WebsiteSignalShape>) =>
+      websiteGapScore({ present: true, reachable: true, hasChat: false, mobileFriendly: true, stale: false, ...over }).score;
+
+    // The case that made this necessary: a market where every business has a website,
+    // so "has a site" ranked all of them identically and uselessly.
+    assert.ok(site({ stale: true }) > site({}), 'a 2015 site is a bigger opportunity than a current one');
+    assert.ok(site({ stale: true }) > site({ mobileFriendly: false }), 'and beats a single missing viewport tag');
+    assert.ok(
+      site({ hasChat: true, stale: true }) > site({ hasChat: true }),
+      'a dated site with a widget bolted on is still worth a conversation',
+    );
+    assert.ok(site({ hasChat: true, stale: true }) < site({ stale: true }), 'but ranks below one with no capture at all');
   });
 
   await t('weights that do not sum to 1 are refused at load', async () => {
@@ -454,7 +474,7 @@ async function main(): Promise<void> {
         reviewCount: 30,
         rating: 4.6,
         sampledReviews: [],
-        website: { present: false, reachable: false, hasChat: false, mobileFriendly: false },
+        website: { present: false, reachable: false, hasChat: false, mobileFriendly: false, stale: false },
       },
       { ...WEIGHTS, social_presence: 0 },
     );
@@ -902,6 +922,60 @@ async function main(): Promise<void> {
 
     const pause = await rejects(() => services.pauseAgents(slug, true), services.NotImplementedError);
     assert.match(pause.message, /WP-7/);
+  });
+
+  console.log('\nper-market tuning');
+
+  await t('a workspace override beats the global default, and does not leak', async () => {
+    const ws = await makeWorkspace();
+    const globalBefore = await withWorkspace(ws, () => getVertical('hvac'));
+
+    await withWorkspace(ws, async () => {
+      await upsertVerticalOverride(await workspaceIdOf(ws), {
+        slug: 'hvac',
+        scoringWeights: { recency: 0.35, count_fit: 0.2, rating_quality: 0.2, website_gap: 0.25 },
+        qualifyThreshold: 55,
+        rejectFloor: 30,
+      });
+    });
+
+    const tuned = await withWorkspace(ws, () => getVertical('hvac'));
+    assert.equal(tuned.scoring_weights.website_gap, 0.25, 'the override is what resolves');
+    assert.equal(tuned.qualify_threshold, 55);
+
+    // A different workspace must still see the global default — the whole point of
+    // scoping tuning per market is that markets don't affect each other.
+    const other = await makeWorkspace();
+    const untouched = await withWorkspace(other, () => getVertical('hvac'));
+    assert.equal(untouched.scoring_weights.website_gap, globalBefore.scoring_weights.website_gap);
+    assert.equal(untouched.qualify_threshold, globalBefore.qualify_threshold);
+  });
+
+  await t('an override inherits unverified benchmarks — tuning is not permission', async () => {
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, async () => {
+      const tuned = await upsertVerticalOverride(await workspaceIdOf(ws), {
+        slug: 'hvac',
+        qualifyThreshold: 50,
+      });
+      assert.equal(tuned.benchmarks_verified, false, 'retuning a market cannot unlock a dollar claim');
+    });
+
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await rejects(() => services.buildAudit(ws, 'fixture:hvac-008'), BenchmarksUnverifiedError);
+  });
+
+  await t('an override with weights that do not sum to 1 is refused', async () => {
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, async () => {
+      await upsertVerticalOverride(await workspaceIdOf(ws), {
+        slug: 'hvac',
+        scoringWeights: { recency: 0.9, website_gap: 0.9 },
+      });
+    });
+    // The guard is at load, where a bad row can still be caught before it silently
+    // rescales every score in that market.
+    await rejects(() => services.runDiscovery(ws, { vertical: 'hvac' }), Error);
   });
 
   console.log('\nworkspaces');
