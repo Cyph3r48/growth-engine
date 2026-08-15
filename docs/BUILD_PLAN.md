@@ -122,9 +122,14 @@ skip them.
 plain Node script.
 
 **Acceptance.**
-- A script runs the full discovery→audit flow importing only
-  `@growth-engine/core/services`.
-- Calling a send path without an approved approval id throws.
+- A script runs against the services entrypoint importing nothing deeper.
+  (`npm run pipeline` is that script, and doubles as the board until WP-6.)
+- ~~A script runs the full discovery→audit flow~~ — **deferred to WP-5.** The read
+  surface is real; `runDiscovery` and `buildAudit` throw `NotImplementedError` naming
+  their WP until the agents exist. The signatures ship now so three adapters can't
+  invent three different ones.
+- Calling a send path without an approved approval id throws. (`requireApproved` is
+  tested; there is no send path to guard until WP-9.)
 - `grep -r` finds no suppression, approval, or stage-transition logic outside
   `packages/core`.
 

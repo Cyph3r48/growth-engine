@@ -21,6 +21,7 @@ import {
 } from '../src/approvals.js';
 import { loadFixtureFile, loadFixtures, isFixturePlaceId } from '../src/fixtures.js';
 import { cityFromAddress, latestReviewAt, placeToBusinessFields } from '../src/integrations/places.js';
+import * as services from '../src/services/index.js';
 
 if (!isLocalDatabase()) {
   console.error(`Refusing to run against a non-local database: ${config.databaseUrl}`);
@@ -343,6 +344,113 @@ async function main(): Promise<void> {
     assert.equal(fields.website, null);
     assert.equal(fields.rating, null);
     assert.equal(fields.lastReviewAt, null);
+  });
+
+  console.log('\nservices layer');
+
+  await t('getPipeline returns cards and filters by vertical', async () => {
+    const id = `place-pipe-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, () => makeBusiness(id, { slug, name: 'Pipeline Co' }));
+
+    const cards = await services.getPipeline(slug);
+    const card = cards.find((c) => c.place_id === id);
+    assert.ok(card, 'the seeded business shows on the board');
+    assert.equal(card!.stage, 'discovered');
+    assert.equal(card!.stale, false, 'a business created just now is not stale');
+    assert.equal(typeof card!.days_in_stage, 'number');
+
+    assert.equal((await services.getPipeline(slug, { vertical: 'medspa' })).length, 0);
+    assert.ok((await services.getPipeline(slug, { stage: 'discovered' })).length > 0);
+  });
+
+  await t('getBusiness returns the record with its legal next stages', async () => {
+    const id = `place-detail-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, async () => {
+      await makeBusiness(id, { slug });
+      await logInitialStage(id, 'test');
+    });
+
+    const detail = await services.getBusiness(slug, id);
+    assert.ok(detail);
+    assert.equal(detail!.business.place_id, id);
+    assert.equal(detail!.transitions.length, 1);
+    assert.deepEqual(detail!.next_stages.sort(), ['churn_risk', 'declined', 'qualified', 'rejected']);
+
+    assert.equal(await services.getBusiness(slug, 'no-such-place'), undefined);
+  });
+
+  await t('explainScore says so when discovery has not scored the lead', async () => {
+    const id = `place-score-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, () => makeBusiness(id, { slug }));
+
+    const explained = await services.explainScore(slug, id);
+    assert.ok(explained);
+    assert.equal(explained!.score, null);
+    assert.match(explained!.note ?? '', /has not scored/);
+    assert.deepEqual(
+      explained!.factors.map((f) => f.factor).sort(),
+      ['count_fit', 'rating_quality', 'recency', 'website_gap'],
+      'factors come from the vertical row, not from code',
+    );
+  });
+
+  await t('getCosts totals spend and leaves undefined averages null', async () => {
+    const report = await services.getCosts(slug);
+    assert.ok(report.total > 0, 'the budget test above spent something');
+    assert.equal(report.by_service.length, 6, 'every metered service is listed, capped or not');
+
+    const eleven = report.by_service.find((s) => s.service === 'elevenlabs');
+    assert.equal(eleven?.cap, 1, 'the cap set earlier shows up');
+    assert.ok((eleven?.used ?? 0) > 1, 'and it is over budget');
+
+    const places = report.by_service.find((s) => s.service === 'places');
+    assert.equal(places?.cap, null);
+    assert.equal(places?.used, null, 'uncapped is null, not zero');
+
+    assert.equal(report.per_client, null, 'no clients yet — undefined, not zero');
+  });
+
+  await t('moveStage validates a human drag the same as an agent move', async () => {
+    const id = `place-drag-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, () => makeBusiness(id, { slug }));
+
+    await rejects(
+      () => services.moveStage(slug, id, 'client', { by: 'human' }),
+      InvalidTransitionError,
+    );
+    const moved = await services.moveStage(slug, id, 'qualified', { by: 'human', reason: 'looks good' });
+    assert.deepEqual(moved, { from: 'discovered', to: 'qualified' });
+  });
+
+  await t('approve and reject work through the service surface', async () => {
+    const id = await withWorkspace(slug, () =>
+      createApproval({ kind: 'audit', payload: { finding: 'draft' } }),
+    );
+
+    const pending = await services.listApprovals(slug, 'audit');
+    assert.ok(pending.some((a) => a.id === id));
+
+    await services.approveItem(slug, id, { by: 'human', editedPayload: { finding: 'edited' } });
+    const after = await services.getApproval(slug, id);
+    assert.equal(after?.status, 'approved');
+    assert.equal((after?.edited_payload as any)?.finding, 'edited');
+  });
+
+  await t('unbuilt operations fail loudly and name their work package', async () => {
+    const discovery = await rejects(
+      () => services.runDiscovery(slug, { vertical: 'hvac' }),
+      services.NotImplementedError,
+    );
+    assert.match(discovery.message, /WP-4/);
+
+    const audit = await rejects(() => services.buildAudit(slug, 'x'), services.NotImplementedError);
+    assert.match(audit.message, /WP-5/);
+
+    const outreach = await rejects(
+      () => services.queueOutreach(slug, 'x'),
+      services.NotImplementedError,
+    );
+    assert.match(outreach.message, /WP-9/);
   });
 
   console.log('\nworkspaces');
