@@ -28,6 +28,8 @@ import {
 } from '../src/lib/scoring.js';
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
+import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
+import { BenchmarksUnverifiedError } from '../src/verticals.js';
 
 /** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
 const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
@@ -63,6 +65,24 @@ async function makeBusiness(placeId: string, fields: Record<string, unknown> = {
     `INSERT INTO businesses (workspace_id, place_id, name, vertical, stage)
      VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, $3, 'hvac', $4)`,
     [fields.slug, placeId, fields.name ?? `Test ${placeId}`, fields.stage ?? 'discovered'],
+  );
+}
+
+/**
+ * Give a test workspace a verified hvac vertical. Mirrors what
+ * `npm run verify-vertical` does once the research is actually done.
+ */
+async function verifyForTest(slug: string, opts: { source?: string } = {}): Promise<void> {
+  const source = opts.source ?? 'Synthetic benchmarks for tests only — not real research.';
+  if (source.trim().length < 20) throw new Error('--source must cite where each number came from');
+
+  await pool.query(
+    `INSERT INTO verticals
+       (workspace_id, slug, display_name, avg_ticket_usd, monthly_calls, missed_call_rate,
+        close_rate, revenue_method, benchmarks_verified, gap_types)
+     VALUES ((SELECT id FROM workspaces WHERE slug = $1), 'hvac', 'HVAC / Plumbing',
+             480, 320, 0.18, 0.35, $2, true, ARRAY['after_hours_calls'])`,
+    [slug, JSON.stringify({ sources: source, inputs: { monthly_calls: 320 } })],
   );
 }
 
@@ -515,6 +535,192 @@ async function main(): Promise<void> {
     assert.ok(rows[0]?.payload.details_calls > 0);
   });
 
+  console.log('\nfinding detection');
+
+  await t('a praise review about answering at 11pm is not a complaint', async () => {
+    // This is the case the first pattern set got wrong: it matched on "answered" and
+    // flagged a five-star review praising exactly the thing we sell.
+    const result = detectFinding([
+      { rating: 5, publishTime: new Date().toISOString(),
+        text: { text: 'Answered at 11pm on a Sunday and had someone out by midnight.' } },
+      { rating: 5, publishTime: new Date().toISOString(),
+        text: { text: 'Booked online in two minutes, confirmation came straight through.' } },
+    ]);
+    assert.equal(result.findingType, null);
+    assert.match(result.insufficientReason ?? '', /no recent review/);
+  });
+
+  await t('an unanswered-call complaint is detected and dated', async () => {
+    const when = new Date().toISOString();
+    const result = detectFinding([
+      { rating: 2, publishTime: when,
+        text: { text: 'Left a message about no cooling and never heard back. Went elsewhere.' } },
+    ]);
+    assert.equal(result.findingType, 'no_callback');
+    assert.equal(result.matches.length, 1);
+    assert.equal(result.matches[0]?.publishTime, when, 'evidence carries the date for the human');
+  });
+
+  await t('an after-hours complaint upgrades the finding type', async () => {
+    const result = detectFinding([
+      { rating: 2, publishTime: new Date().toISOString(),
+        text: { text: 'Called after hours in July with no AC, straight to voicemail, no callback.' } },
+    ]);
+    assert.equal(result.findingType, 'after_hours_gap');
+    assert.equal(result.afterHours, true);
+  });
+
+  await t('a two-year-old complaint is not a live signal', async () => {
+    const old = new Date(Date.now() - 800 * 86_400_000).toISOString();
+    const result = detectFinding([
+      { rating: 1, publishTime: old, text: { text: 'Never called me back.' } },
+    ]);
+    assert.equal(result.findingType, null, 'stale evidence produces insufficient_evidence');
+  });
+
+  await t('the quoted-review guard catches a lifted sentence', async () => {
+    const reviews = [{ text: { text: 'Left a voicemail on a Saturday about no cooling and did not hear back until Monday.' } }];
+    assert.equal(
+      containsQuotedReview('a few recent reviews mention trouble getting a callback', reviews),
+      false,
+      'a genuine paraphrase passes',
+    );
+    assert.equal(
+      containsQuotedReview('They said they left a voicemail on a Saturday about no cooling and did not hear back', reviews),
+      true,
+      'a lifted run of words is caught',
+    );
+  });
+
+  console.log('\naudit agent — the two refusals');
+
+  await t('no revenue range while benchmarks are unverified', async () => {
+    const ws = await makeWorkspace();
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+
+    const err = await rejects(
+      () => services.buildAudit(ws, 'fixture:hvac-008'),
+      BenchmarksUnverifiedError,
+    );
+    assert.match(err.message, /benchmarks_verified = false/);
+
+    const audits = await withWorkspace(ws, () =>
+      query(`SELECT id FROM audits WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1)`, [ws]),
+    );
+    assert.equal(audits.length, 0, 'the refusal writes nothing at all');
+  });
+
+  await t('benchmarks cannot be verified without a citable source', async () => {
+    // The DB constraint blocks the numbers being absent; this is the code-level rule
+    // that the numbers must have come from somewhere.
+    const ws = await makeWorkspace();
+    await rejects(() => withWorkspace(ws, () => verifyForTest(ws, { source: 'guessed' })));
+  });
+
+  await t('a verified vertical produces a range with its method attached', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+
+    const result = await services.buildAudit(ws, 'fixture:hvac-008');
+    assert.equal(result.status, 'ready');
+    assert.ok(result.auditId && result.approvalId);
+
+    const audit = await withWorkspace(ws, () =>
+      queryOne<any>(`SELECT * FROM audits WHERE id = $1`, [result.auditId]),
+    );
+    assert.ok(audit.revenue_low > 0 && audit.revenue_high > audit.revenue_low, 'a range, not a point');
+    assert.ok(audit.revenue_method?.inputs, 'the arithmetic is stored for a human to check');
+    assert.ok(audit.revenue_method?.sources, 'and so is where the numbers came from');
+    assert.equal(audit.finding_type, 'after_hours_gap');
+
+    const revenueLine: string = audit.script.scenes.revenue.voiceover;
+    assert.match(revenueLine, /somewhere between/, 'the range is stated as a range');
+    assert.match(revenueLine, /estimate, not a guarantee/, 'and the method travels with it');
+  });
+
+  await t('a business with no usable review signal is refused, not stretched', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+
+    // Pikes Peak already answers at 11pm and runs online booking — nothing to tell them.
+    const result = await services.buildAudit(ws, 'fixture:hvac-004');
+    assert.equal(result.status, 'insufficient_evidence');
+    assert.equal(result.approvalId, null, 'nothing reaches the queue');
+    assert.match(result.reason ?? '', /worse than none/);
+  });
+
+  await t('the audit never quotes a review, and carries the evidence anyway', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const result = await services.buildAudit(ws, 'fixture:hvac-008');
+
+    const audit = await withWorkspace(ws, () =>
+      queryOne<any>(`SELECT * FROM audits WHERE id = $1`, [result.auditId]),
+    );
+    const reviews = loadFixtures('hvac').find((p) => p.id === 'fixture:hvac-008')!.reviews ?? [];
+
+    assert.equal(containsQuotedReview(audit.finding_text, reviews), false);
+    assert.equal(containsQuotedReview(audit.script.scenes.finding.voiceover, reviews), false);
+    assert.ok(audit.evidence.matched_reviews.length > 0, 'raw review text stays in evidence');
+    assert.ok(
+      audit.evidence.matched_reviews[0].text.length > 0,
+      'so a human can verify the finding in seconds',
+    );
+  });
+
+  await t('the script satisfies the AuditVideoProps contract', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const result = await services.buildAudit(ws, 'fixture:hvac-008');
+
+    const audit = await withWorkspace(ws, () =>
+      queryOne<any>(`SELECT script FROM audits WHERE id = $1`, [result.auditId]),
+    );
+    const { props, scenes } = audit.script;
+
+    for (const key of ['businessName', 'vertical', 'reviewCount', 'rating', 'findingText',
+                       'gapText', 'revenueLow', 'revenueHigh', 'ctaText']) {
+      assert.ok(props[key] !== undefined, `props.${key} is present`);
+    }
+    assert.equal(props.ownerName, null, 'unverified owner name is null, never a guess');
+    // Compared as a set: jsonb doesn't preserve key order, and nothing depends on it —
+    // the renderer walks SCENE_ORDER, not the object's keys.
+    assert.deepEqual(
+      Object.keys(scenes).sort(),
+      ['close', 'finding', 'gap', 'hook', 'intro', 'revenue'],
+      'all six scenes present',
+    );
+    for (const [name, scene] of Object.entries(scenes as Record<string, any>)) {
+      assert.ok(scene.voiceover?.length > 0, `${name} has a voiceover`);
+      assert.ok(scene.onScreen?.length > 0, `${name} has on-screen text`);
+    }
+  });
+
+  await t('building an audit does not move the business to audited', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.buildAudit(ws, 'fixture:hvac-008');
+
+    const detail = await services.getBusiness(ws, 'fixture:hvac-008');
+    assert.equal(detail?.business.stage, 'qualified', 'the stage moves when a human approves');
+  });
+
+  await t('a suppressed business is never audited', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await withWorkspace(ws, () =>
+      addSuppression({ placeId: 'fixture:hvac-008', reason: 'existing_client' }),
+    );
+
+    await rejects(() => services.buildAudit(ws, 'fixture:hvac-008'), SuppressedError);
+  });
+
   console.log('\nservices layer');
 
   await t('getPipeline returns cards and filters by vertical', async () => {
@@ -606,14 +812,14 @@ async function main(): Promise<void> {
   });
 
   await t('unbuilt operations fail loudly and name their work package', async () => {
-    const audit = await rejects(() => services.buildAudit(slug, 'x'), services.NotImplementedError);
-    assert.match(audit.message, /WP-5/);
-
     const outreach = await rejects(
       () => services.queueOutreach(slug, 'x'),
       services.NotImplementedError,
     );
     assert.match(outreach.message, /WP-9/);
+
+    const pause = await rejects(() => services.pauseAgents(slug, true), services.NotImplementedError);
+    assert.match(pause.message, /WP-7/);
   });
 
   console.log('\nworkspaces');

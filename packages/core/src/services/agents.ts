@@ -9,6 +9,7 @@
 import { withWorkspace } from '../db.js';
 import { transitionStage } from '../lifecycle.js';
 import * as discovery from '../agents/discovery.js';
+import * as audit from '../agents/audit.js';
 import type { Stage } from '../schema.js';
 
 export class NotImplementedError extends Error {
@@ -31,20 +32,15 @@ export function runDiscovery(
   return withWorkspace(workspace, () => discovery.runDiscovery(input));
 }
 
-export interface AuditResult {
-  placeId: string;
-  status: 'ready' | 'insufficient_evidence';
-  auditId: string | null;
-  approvalId: string | null;
-}
+export type { AuditResult } from '../agents/audit.js';
 
 /**
  * Refuses to emit a revenue range while the vertical's `benchmarks_verified` is false,
  * and refuses with `insufficient_evidence` when the review sample supports no finding.
  * Both refusals are the feature, not a gap.
  */
-export async function buildAudit(_workspace: string, _placeId: string): Promise<AuditResult> {
-  throw new NotImplementedError('buildAudit', 'WP-5');
+export function buildAudit(workspace: string, placeId: string): Promise<audit.AuditResult> {
+  return withWorkspace(workspace, () => audit.buildAudit(placeId));
 }
 
 /**

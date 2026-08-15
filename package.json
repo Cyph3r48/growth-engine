@@ -12,6 +12,8 @@
     "migrate": "npm run migrate -w @growth-engine/core",
     "seed": "npm run seed -w @growth-engine/core --",
     "discover": "npm run discover -w @growth-engine/core --",
+    "audit": "npm run audit -w @growth-engine/core --",
+    "verify-vertical": "npm run verify-vertical -w @growth-engine/core --",
     "pipeline": "npm run pipeline -w @growth-engine/core --",
     "test": "npm run test -w @growth-engine/core",
     "typecheck": "npm run typecheck --workspaces --if-present"
