@@ -9,6 +9,7 @@
   },
   "scripts": {
     "migrate": "tsx scripts/migrate.ts",
+    "seed": "tsx scripts/seed-fixtures.ts",
     "test": "tsx test/guardrails.ts",
     "typecheck": "tsc --noEmit"
   },

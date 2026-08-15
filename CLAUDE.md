@@ -64,6 +64,8 @@ Render work never runs on VPS A. A 1080p render will starve Postgres.
 ## Conventions
 
 - `place_id` is the canonical business key everywhere. Dedupe on it before spending API calls.
+- A `place_id` starting `fixture:` is seeded test data. Every send path must refuse it —
+  a fixture reaching a real inbox is the one bug that can't be walked back.
 - Lifecycle `stage` is an enum with defined transitions (see `docs/BUILD_SPEC.md` §3.2).
   Never write a stage that isn't a legal transition from the current one.
 - Vertical-specific values (ticket size, call volume, close rate, scoring weights, tone) live

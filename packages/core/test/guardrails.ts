@@ -19,6 +19,8 @@ import { transitionStage, logInitialStage, InvalidTransitionError } from '../src
 import {
   createApproval, approveItem, rejectItem, requireApproved, NotApprovedError,
 } from '../src/approvals.js';
+import { loadFixtureFile, loadFixtures, isFixturePlaceId } from '../src/fixtures.js';
+import { cityFromAddress, latestReviewAt, placeToBusinessFields } from '../src/integrations/places.js';
 
 if (!isLocalDatabase()) {
   console.error(`Refusing to run against a non-local database: ${config.databaseUrl}`);
@@ -285,6 +287,62 @@ async function main(): Promise<void> {
       assert.deepEqual(rows.map((r) => r.slug), ['hvac', 'medspa']);
       assert.ok(rows.every((r) => !r.benchmarks_verified), 'no revenue claims until researched');
     });
+  });
+
+  console.log('\nfixtures and place mapping');
+
+  await t('every fixture place_id is marked as test data', async () => {
+    const file = loadFixtureFile();
+    const verticals = Object.keys(file).filter((k) => !k.startsWith('_'));
+    assert.ok(verticals.length > 0, 'the fixture file has at least one vertical');
+
+    for (const vertical of verticals) {
+      const places = loadFixtures(vertical);
+      assert.ok(places.length > 0, `${vertical} has fixtures`);
+      for (const place of places) {
+        assert.ok(
+          isFixturePlaceId(place.id),
+          `${place.id} must carry the fixture: prefix so it can never reach a real business`,
+        );
+      }
+    }
+  });
+
+  await t('city comes from the address, not the street', async () => {
+    assert.equal(
+      cityFromAddress('1420 N Academy Blvd, the-target-market, CO 80909'),
+      'the-target-market',
+    );
+    assert.equal(
+      cityFromAddress('4410 Austin Bluffs Pkwy, Suite 200, the-target-market, CO 80918'),
+      'the-target-market',
+      'a suite line sits before the city, never after',
+    );
+    assert.equal(cityFromAddress('710 Hwy 24, Woodland Park, CO 80863'), 'Woodland Park');
+    assert.equal(cityFromAddress(undefined), null);
+    assert.equal(cityFromAddress('the-target-market'), null, 'too few parts to be sure');
+  });
+
+  await t('last_review_at is the newest of the sample', async () => {
+    const place = {
+      id: 'fixture:mapping-test',
+      reviews: [
+        { publishTime: '2026-06-11T18:02:00Z' },
+        { publishTime: '2026-08-02T16:20:00Z' },
+        { publishTime: '2026-07-19T14:05:00Z' },
+        { publishTime: 'not a date' },
+      ],
+    };
+    assert.equal(latestReviewAt(place)?.toISOString(), '2026-08-02T16:20:00.000Z');
+    assert.equal(latestReviewAt({ id: 'x' }), null, 'no reviews is null, not epoch zero');
+  });
+
+  await t('a place with nothing but an id still maps to a usable row', async () => {
+    const fields = placeToBusinessFields({ id: 'fixture:bare' });
+    assert.equal(fields.name, 'fixture:bare', 'name falls back rather than going null');
+    assert.equal(fields.website, null);
+    assert.equal(fields.rating, null);
+    assert.equal(fields.lastReviewAt, null);
   });
 
   console.log('\nworkspaces');

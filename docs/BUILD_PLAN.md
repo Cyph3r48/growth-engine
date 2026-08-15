@@ -89,7 +89,10 @@ SQL files. No Qdrant; nothing reads it until the Phase 4 planner.
 
 **Acceptance.**
 - `npm run dev:up && npm run migrate && npm run seed` gives a working DB with 10 leads.
-- With `FIXTURE_MODE=1`, a full discovery run completes and spends nothing.
+- ~~With `FIXTURE_MODE=1`, a full discovery run completes and spends nothing.~~
+  **Moved to WP-4** — there is no Places client to divert until the discovery agent
+  exists, and writing a fake for an interface that doesn't exist yet tests nothing.
+  The flag and the fixture loader are in place; WP-4 wires them together.
 
 **Note.** Use the real lead list you already pulled as the fixture source. It's better
 data than anything synthesized, and it tells you early whether the audit output is
@@ -152,8 +155,9 @@ breakdown kept so the weights can be calibrated later.
 alert. No new Places fields without flagging the cost first.
 
 **Acceptance.**
-- `npm run discover hvac` against fixtures produces ranked, scored, deduped leads and
-  spends nothing.
+- With `FIXTURE_MODE=1`, `npm run discover hvac` produces ranked, scored, deduped leads
+  and spends nothing. (Inherited from WP-2 — the fixture loader and the flag already
+  exist; this WP is where they meet the Places client.)
 - Running it twice produces no duplicate rows and no second round of Details calls.
 - Every lead has a `score_breakdown` you can read and disagree with.
 - A suppressed business never reaches a Details call.

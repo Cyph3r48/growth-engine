@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev:up": "docker compose -f docker-compose.dev.yml up -d",
     "dev:down": "docker compose -f docker-compose.dev.yml down",
     "migrate": "npm run migrate -w @growth-engine/core",
+    "seed": "npm run seed -w @growth-engine/core --",
     "test": "npm run test -w @growth-engine/core",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
@@ -16,5 +19,7 @@
     "tsx": "^4.7.0",
     "typescript": "^5.4.0"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }
