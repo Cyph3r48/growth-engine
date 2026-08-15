@@ -22,6 +22,16 @@ import {
 import { loadFixtureFile, loadFixtures, isFixturePlaceId } from '../src/fixtures.js';
 import { cityFromAddress, latestReviewAt, placeToBusinessFields } from '../src/integrations/places.js';
 import * as services from '../src/services/index.js';
+import {
+  recencyScore, countFitScore, websiteGapScore, scoreLead, assertWeightsSumToOne,
+  type WebsiteSignal,
+} from '../src/lib/scoring.js';
+import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
+import { checkWebsite } from '../src/lib/website-check.js';
+
+/** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
+const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
+type WebsiteSignalShape = WebsiteSignal;
 
 if (!isLocalDatabase()) {
   console.error(`Refusing to run against a non-local database: ${config.databaseUrl}`);
@@ -346,6 +356,165 @@ async function main(): Promise<void> {
     assert.equal(fields.lastReviewAt, null);
   });
 
+  console.log('\nscoring');
+
+  await t('recency scores a sample, and unknown is not a free pass', async () => {
+    const now = new Date('2026-08-14T00:00:00Z');
+    const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000);
+
+    assert.equal(recencyScore(daysAgo(10), now), 100);
+    assert.equal(recencyScore(daysAgo(120), now), 60);
+    assert.equal(recencyScore(daysAgo(300), now), 25);
+    assert.equal(recencyScore(daysAgo(400), now), 0);
+    assert.equal(recencyScore(null, now), 0, 'no reviews scores zero, not a default');
+  });
+
+  await t('count fit peaks at 20–45 and tapers both ways', async () => {
+    assert.equal(countFitScore(34), 100);
+    assert.equal(countFitScore(20), 100);
+    assert.equal(countFitScore(45), 100);
+    assert.ok(countFitScore(12) < 100 && countFitScore(12) > 0, 'a taper, not a cutoff');
+    assert.ok(countFitScore(212) < countFitScore(95), 'more stale reviews is worse, not better');
+    assert.ok(countFitScore(1000) >= 10, 'the taper has a floor');
+    assert.equal(countFitScore(null), 0);
+  });
+
+  await t('a service problem is a veto, not a deduction', async () => {
+    // This is the case that first shipped wrong: rating quality is 20% of the score, so
+    // a business with 4-of-5 one-star reviews still qualified at 77 on recency and
+    // review count alone.
+    const input = {
+      lastReviewAt: new Date(),
+      reviewCount: 57,
+      rating: 3.2,
+      sampledReviews: [{ rating: 1 }, { rating: 2 }, { rating: 1 }, { rating: 4 }, { rating: 2 }],
+      website: { present: true, reachable: true, hasChat: false, mobileFriendly: true },
+    };
+
+    const result = scoreLead(input, WEIGHTS);
+    assert.equal(result.score, 0, 'a veto zeroes the score outright');
+    assert.match(result.veto ?? '', /service problem/);
+    assert.ok(result.breakdown.recency! > 0, 'the underlying factors are still recorded');
+  });
+
+  await t('a low rating alone is also a veto', async () => {
+    const result = scoreLead(
+      {
+        lastReviewAt: new Date(),
+        reviewCount: 30,
+        rating: 2.4,
+        sampledReviews: [],
+        website: { present: false, reachable: false, hasChat: false, mobileFriendly: false },
+      },
+      WEIGHTS,
+    );
+    assert.equal(result.score, 0);
+    assert.match(result.veto ?? '', /too low/);
+  });
+
+  await t('website gap ranks no-site above no-chat above has-chat', async () => {
+    const site = (over: Partial<WebsiteSignalShape>) =>
+      websiteGapScore({ present: true, reachable: true, hasChat: false, mobileFriendly: true, ...over }).score;
+
+    assert.equal(websiteGapScore({ present: false, reachable: false, hasChat: false, mobileFriendly: false }).score, 100);
+    assert.ok(site({ reachable: false }) > site({}), 'a dead site is still a gap');
+    assert.ok(site({ mobileFriendly: false }) > site({}));
+    assert.ok(site({ hasChat: true }) < site({}), 'already solved is the weakest lead');
+  });
+
+  await t('weights that do not sum to 1 are refused at load', async () => {
+    assert.throws(() => assertWeightsSumToOne({ recency: 0.5, count_fit: 0.2 }, 'broken'), /sum to/);
+    assertWeightsSumToOne(WEIGHTS, 'hvac');
+  });
+
+  await t('an unknown weight factor is reported rather than silently ignored', async () => {
+    const result = scoreLead(
+      {
+        lastReviewAt: new Date(),
+        reviewCount: 30,
+        rating: 4.6,
+        sampledReviews: [],
+        website: { present: false, reachable: false, hasChat: false, mobileFriendly: false },
+      },
+      { ...WEIGHTS, social_presence: 0 },
+    );
+    assert.ok(result.notes.some((n) => /unknown factor "social_presence"/.test(n)));
+  });
+
+  await t('the details limiter stops a run rather than draining it', async () => {
+    const limiter = makeDetailsLimiter(2);
+    await limiter.spend(async () => 'a');
+    await limiter.spend(async () => 'b');
+    assert.equal(limiter.used(), 2);
+    assert.equal(limiter.remaining(), 0);
+    await rejects(() => limiter.spend(async () => 'c'), DetailsLimitReached);
+  });
+
+  await t('checkWebsite makes no request when there is no website', async () => {
+    const result = await checkWebsite(null);
+    assert.equal(result.present, false);
+    assert.equal(result.reachable, false);
+    assert.deepEqual(result.detectedWidgets, []);
+  });
+
+  console.log('\ndiscovery agent (fixtures, no network, no spend)');
+
+  await t('a run filters before it spends, and ranks what survives', async () => {
+    const ws = await makeWorkspace();
+    const result = await services.runDiscovery(ws, { vertical: 'hvac' });
+
+    assert.equal(result.found, 10);
+    assert.equal(result.costUsd, 0, 'fixture mode spends nothing');
+    assert.equal(result.detailsCalls, 10);
+
+    const byName = new Map(result.leads.map((l) => [l.name, l]));
+    assert.equal(byName.get('Bluebird Mechanical')?.score, 0, 'the service-problem lead is vetoed');
+    assert.ok(result.rejected.length >= 2, 'stale and vetoed leads are rejected, not qualified');
+    assert.ok(result.qualified.length > 0 && result.qualified.length < 10);
+
+    const scores = result.leads.map((l) => l.score);
+    assert.deepEqual(scores, [...scores].sort((a, b) => b - a), 'returned ranked');
+  });
+
+  await t('a second run spends nothing on businesses it already scored', async () => {
+    const ws = await makeWorkspace();
+    const first = await services.runDiscovery(ws, { vertical: 'hvac' });
+    assert.ok(first.detailsCalls > 0);
+
+    const second = await services.runDiscovery(ws, { vertical: 'hvac' });
+    assert.equal(second.detailsCalls, 0, 'dedupe happens before the expensive call');
+    assert.equal(second.skippedExisting, 10);
+  });
+
+  await t('a suppressed business never reaches a Details call', async () => {
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, () =>
+      addSuppression({ placeId: 'fixture:hvac-002', reason: 'existing_client' }),
+    );
+
+    const result = await services.runDiscovery(ws, { vertical: 'hvac' });
+    assert.equal(result.skippedSuppressed, 1);
+    assert.equal(result.detailsCalls, 9);
+    assert.ok(!result.leads.some((l) => l.placeId === 'fixture:hvac-002'));
+  });
+
+  await t('every run writes one activities row with its cost', async () => {
+    const ws = await makeWorkspace();
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+
+    const rows = await withWorkspace(ws, () =>
+      query<{ agent: string; action: string; status: string; payload: any }>(
+        `SELECT agent, action, status, payload FROM activities
+          WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1)`,
+        [ws],
+      ),
+    );
+    assert.equal(rows.length, 1, 'one row per run, not one per call');
+    assert.equal(rows[0]?.agent, 'discovery');
+    assert.equal(rows[0]?.status, 'ok');
+    assert.ok(rows[0]?.payload.details_calls > 0);
+  });
+
   console.log('\nservices layer');
 
   await t('getPipeline returns cards and filters by vertical', async () => {
@@ -437,12 +606,6 @@ async function main(): Promise<void> {
   });
 
   await t('unbuilt operations fail loudly and name their work package', async () => {
-    const discovery = await rejects(
-      () => services.runDiscovery(slug, { vertical: 'hvac' }),
-      services.NotImplementedError,
-    );
-    assert.match(discovery.message, /WP-4/);
-
     const audit = await rejects(() => services.buildAudit(slug, 'x'), services.NotImplementedError);
     assert.match(audit.message, /WP-5/);
 

@@ -1,0 +1,261 @@
+/**
+ * Discovery agent — find local businesses worth pursuing and rank them.
+ *
+ * Order of operations is the whole cost story: search on the cheap field mask, dedupe
+ * against what we already have, drop anything suppressed, and only *then* spend a
+ * Details call on each survivor. Reversing any two of those steps turns a weekly run
+ * into a bill.
+ *
+ * The agent reads state, does its job, writes state. It never calls another agent.
+ */
+import { query, currentWorkspaceId } from '../db.js';
+import { tracked, assertBudget } from '../activities.js';
+import { filterSuppressedPlaceIds } from '../suppression.js';
+import { transitionStage, logInitialStage } from '../lifecycle.js';
+import { getVertical } from '../verticals.js';
+import { config } from '../config.js';
+import {
+  searchPlaces, getPlaceDetails, makeDetailsLimiter, placeToBusinessFields,
+  SEARCH_COST_USD, DETAILS_COST_USD, COSTS_ARE_ESTIMATES, type PlaceResult,
+} from '../integrations/places.js';
+import { checkWebsite } from '../lib/website-check.js';
+import { scoreLead, assertWeightsSumToOne } from '../lib/scoring.js';
+import type { Stage } from '../schema.js';
+
+/** the-target-market metro. The geo is locked; the vertical is the per-run input. */
+const DEFAULT_CITY = 'the-target-market, CO';
+const DEFAULT_RADIUS_M = 15_000;
+const DEFAULT_TARGET = 15;
+
+/** Cap on Details calls per run, set below the free monthly allowance. */
+const DETAILS_PER_RUN = Number(process.env.PLACES_DETAILS_PER_RUN ?? 25);
+
+/**
+ * A business already scored this recently doesn't need another Details call. Anything
+ * unscored does, which is what makes a fixture-seeded database directly usable.
+ */
+const RESCORE_AFTER_DAYS = 30;
+
+export interface DiscoveryInput {
+  vertical: string;
+  city?: string;
+  radiusMeters?: number;
+  targetCount?: number;
+}
+
+export interface ScoredLead {
+  placeId: string;
+  name: string;
+  score: number;
+  breakdown: Record<string, number>;
+  notes: string[];
+  stage: Stage;
+}
+
+export interface DiscoveryResult {
+  vertical: string;
+  found: number;
+  skippedExisting: number;
+  skippedSuppressed: number;
+  detailsCalls: number;
+  detailsLimitHit: boolean;
+  leads: ScoredLead[];
+  qualified: string[];
+  rejected: string[];
+  costUsd: number;
+  costIsEstimated: boolean;
+  warnings: string[];
+}
+
+export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResult> {
+  const vertical = await getVertical(input.vertical);
+  assertWeightsSumToOne(vertical.scoring_weights, vertical.slug);
+
+  await assertBudget('places');
+
+  return tracked(
+    { agent: 'discovery', action: 'run', service: 'places', payload: { vertical: input.vertical } },
+    async (ctx) => {
+      const targetCount = input.targetCount ?? DEFAULT_TARGET;
+      const city = input.city ?? DEFAULT_CITY;
+      const warnings: string[] = [];
+
+      const candidates = await searchPlaces({
+        vertical: vertical.slug,
+        textQuery: `${vertical.display_name} in ${city}`,
+        radiusMeters: input.radiusMeters ?? DEFAULT_RADIUS_M,
+        maxResults: 20,
+      });
+      if (!config.fixtureMode) ctx.cost(SEARCH_COST_USD);
+
+      // --- filter before spending -------------------------------------------------
+      const allIds = candidates.map((p) => p.id);
+      const notSuppressed = new Set(await filterSuppressedPlaceIds(allIds));
+      const skippedSuppressed = allIds.length - notSuppressed.size;
+
+      const recentlyScored = await recentlyScoredIds(allIds);
+      const worthFetching = candidates.filter(
+        (p) => notSuppressed.has(p.id) && !recentlyScored.has(p.id),
+      );
+      const skippedExisting = recentlyScored.size;
+
+      // --- now spend --------------------------------------------------------------
+      const limiter = makeDetailsLimiter(DETAILS_PER_RUN);
+      const leads: ScoredLead[] = [];
+      let detailsLimitHit = false;
+
+      for (const candidate of worthFetching) {
+        if (limiter.remaining() === 0) {
+          detailsLimitHit = true;
+          warnings.push(
+            `Details limit of ${DETAILS_PER_RUN} reached — ${worthFetching.length - leads.length} candidate(s) left unscored this run.`,
+          );
+          break;
+        }
+
+        const place = await limiter.spend(() => getPlaceDetails(candidate.id));
+        if (!config.fixtureMode) ctx.cost(DETAILS_COST_USD);
+
+        leads.push(await scoreAndStore(place, vertical.slug, vertical.scoring_weights));
+      }
+
+      // --- rank, then move stages -------------------------------------------------
+      leads.sort((a, b) => b.score - a.score);
+
+      const qualified: string[] = [];
+      const rejected: string[] = [];
+
+      for (const lead of leads) {
+        if (lead.stage !== 'discovered') continue; // already further along; leave it alone
+
+        if (lead.score >= vertical.qualify_threshold && qualified.length < targetCount) {
+          await transitionStage(lead.placeId, 'qualified', {
+            actor: 'discovery',
+            reason: `score ${lead.score} ≥ ${vertical.qualify_threshold}`,
+          });
+          qualified.push(lead.placeId);
+        } else if (lead.score < vertical.reject_floor) {
+          await transitionStage(lead.placeId, 'rejected', {
+            actor: 'discovery',
+            reason: `score ${lead.score} < floor ${vertical.reject_floor}`,
+          });
+          rejected.push(lead.placeId);
+        }
+        // Everything in between stays `discovered` — borderline, worth a human glance.
+      }
+
+      if (leads.length === 0) {
+        // An empty batch is a legitimate result. Never pad it to hit a count.
+        warnings.push('No new candidates scored this run.');
+      }
+      if (COSTS_ARE_ESTIMATES && !config.fixtureMode) {
+        warnings.push(
+          'Places per-call costs are unverified defaults — set PLACES_COST_SEARCH_USD and ' +
+            'PLACES_COST_DETAILS_USD from the billing console before trusting the budget guard.',
+        );
+      }
+
+      ctx.note('qualified', qualified.length);
+      ctx.note('rejected', rejected.length);
+      ctx.note('details_calls', limiter.used());
+
+      return {
+        vertical: vertical.slug,
+        found: candidates.length,
+        skippedExisting,
+        skippedSuppressed,
+        detailsCalls: limiter.used(),
+        detailsLimitHit,
+        leads,
+        qualified,
+        rejected,
+        costUsd: config.fixtureMode ? 0 : SEARCH_COST_USD + limiter.used() * DETAILS_COST_USD,
+        costIsEstimated: COSTS_ARE_ESTIMATES,
+        warnings,
+      };
+    },
+  );
+}
+
+/** Place ids we already have a fresh score for — no reason to pay for them again. */
+async function recentlyScoredIds(placeIds: string[]): Promise<Set<string>> {
+  if (placeIds.length === 0) return new Set();
+  const rows = await query<{ place_id: string }>(
+    `SELECT place_id FROM businesses
+      WHERE workspace_id = $1
+        AND place_id = ANY($2::text[])
+        AND discovery_score IS NOT NULL
+        AND updated_at > now() - make_interval(days => $3)`,
+    [currentWorkspaceId(), placeIds, RESCORE_AFTER_DAYS],
+  );
+  return new Set(rows.map((r) => r.place_id));
+}
+
+async function scoreAndStore(
+  place: PlaceResult,
+  vertical: string,
+  weights: Record<string, number>,
+): Promise<ScoredLead> {
+  const workspaceId = currentWorkspaceId();
+  const fields = placeToBusinessFields(place);
+  // A fixture declares its own website state; anything real gets fetched.
+  const website = place._websiteCheck
+    ? { present: fields.website !== null, ...place._websiteCheck, detectedWidgets: [] }
+    : await checkWebsite(fields.website);
+
+  const { score, breakdown, notes } = scoreLead(
+    {
+      lastReviewAt: fields.lastReviewAt,
+      reviewCount: fields.reviewCount,
+      rating: fields.rating,
+      sampledReviews: place.reviews ?? [],
+      website,
+    },
+    weights,
+  );
+
+  // Keep what the check found, not just what it scored — the audit's gap checklist
+  // reads this rather than fetching the site a second time.
+  const breakdownWithEvidence = {
+    ...breakdown,
+    _website: {
+      present: website.present,
+      reachable: website.reachable,
+      hasChat: website.hasChat,
+      mobileFriendly: website.mobileFriendly,
+      detectedWidgets: website.detectedWidgets,
+      checkedAt: new Date().toISOString(),
+    },
+    _notes: notes,
+  };
+
+  const rows = await query<{ inserted: boolean; stage: Stage }>(
+    `INSERT INTO businesses
+       (workspace_id, place_id, name, vertical, city, phone, website, address,
+        rating, review_count, last_review_at, discovery_score, score_breakdown)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+     ON CONFLICT (workspace_id, place_id) DO UPDATE SET
+       name            = EXCLUDED.name,
+       city            = EXCLUDED.city,
+       phone           = EXCLUDED.phone,
+       website         = EXCLUDED.website,
+       address         = EXCLUDED.address,
+       rating          = EXCLUDED.rating,
+       review_count    = EXCLUDED.review_count,
+       last_review_at  = EXCLUDED.last_review_at,
+       discovery_score = EXCLUDED.discovery_score,
+       score_breakdown = EXCLUDED.score_breakdown,
+       updated_at      = now()
+     RETURNING (xmax = 0) AS inserted, stage`,
+    [
+      workspaceId, fields.placeId, fields.name, vertical, fields.city, fields.phone,
+      fields.website, fields.address, fields.rating, fields.reviewCount, fields.lastReviewAt,
+      score, JSON.stringify(breakdownWithEvidence),
+    ],
+  );
+
+  const row = rows[0]!;
+  if (row.inserted) await logInitialStage(fields.placeId, 'discovery');
+
+  return { placeId: fields.placeId, name: fields.name, score, breakdown, notes, stage: row.stage };
+}

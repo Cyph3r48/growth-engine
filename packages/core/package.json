@@ -10,8 +10,9 @@
   "scripts": {
     "migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed-fixtures.ts",
+    "discover": "tsx scripts/discover.ts",
     "pipeline": "tsx scripts/pipeline.ts",
-    "test": "tsx test/guardrails.ts",
+    "test": "FIXTURE_MODE=1 tsx test/guardrails.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

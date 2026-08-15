@@ -42,5 +42,6 @@ export {
   NotImplementedError,
   type DiscoveryInput,
   type DiscoveryResult,
+  type ScoredLead,
   type AuditResult,
 } from './agents.js';

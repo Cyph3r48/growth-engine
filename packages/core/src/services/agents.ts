@@ -8,6 +8,7 @@
  */
 import { withWorkspace } from '../db.js';
 import { transitionStage } from '../lifecycle.js';
+import * as discovery from '../agents/discovery.js';
 import type { Stage } from '../schema.js';
 
 export class NotImplementedError extends Error {
@@ -17,32 +18,17 @@ export class NotImplementedError extends Error {
   }
 }
 
-export interface DiscoveryInput {
-  vertical: string;
-  city?: string;
-  radiusMeters?: number;
-  targetCount?: number;
-}
-
-export interface DiscoveryResult {
-  found: number;
-  deduped: number;
-  suppressed: number;
-  detailsCalls: number;
-  qualified: string[];
-  rejected: string[];
-  costUsd: number;
-}
+export type { DiscoveryInput, DiscoveryResult, ScoredLead } from '../agents/discovery.js';
 
 /**
  * Search → dedupe → suppression filter → *then* Details calls on survivors only.
  * Returns an empty batch rather than filler when nothing qualifies.
  */
-export async function runDiscovery(
-  _workspace: string,
-  _input: DiscoveryInput,
-): Promise<DiscoveryResult> {
-  throw new NotImplementedError('runDiscovery', 'WP-4');
+export function runDiscovery(
+  workspace: string,
+  input: discovery.DiscoveryInput,
+): Promise<discovery.DiscoveryResult> {
+  return withWorkspace(workspace, () => discovery.runDiscovery(input));
 }
 
 export interface AuditResult {
