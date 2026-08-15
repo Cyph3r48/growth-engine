@@ -15,7 +15,8 @@
     "verify-vertical": "tsx scripts/verify-vertical.ts",
     "pipeline": "tsx scripts/pipeline.ts",
     "test": "FIXTURE_MODE=1 tsx test/guardrails.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "import-leads": "tsx scripts/import-leads.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

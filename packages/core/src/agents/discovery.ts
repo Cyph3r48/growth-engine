@@ -20,6 +20,7 @@ import {
 } from '../integrations/places.js';
 import { checkWebsite } from '../lib/website-check.js';
 import { scoreLead, assertWeightsSumToOne } from '../lib/scoring.js';
+import { leadsFor } from '../lib/leads.js';
 import type { Stage } from '../schema.js';
 
 /** the-target-market metro. The geo is locked; the vertical is the per-run input. */
@@ -41,6 +42,12 @@ export interface DiscoveryInput {
   city?: string;
   radiusMeters?: number;
   targetCount?: number;
+  /**
+   * Resolve the hand-researched names in data/leads.json instead of searching the
+   * category. One search call per name rather than one for the whole run — more
+   * expensive, but it pursues exactly the businesses you picked.
+   */
+  fromLeads?: boolean;
 }
 
 export interface ScoredLead {
@@ -77,16 +84,59 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
     { agent: 'discovery', action: 'run', service: 'places', payload: { vertical: input.vertical } },
     async (ctx) => {
       const targetCount = input.targetCount ?? DEFAULT_TARGET;
+      let searchCalls = 0;
       const city = input.city ?? DEFAULT_CITY;
       const warnings: string[] = [];
 
-      const candidates = await searchPlaces({
-        vertical: vertical.slug,
-        textQuery: `${vertical.display_name} in ${city}`,
-        radiusMeters: input.radiusMeters ?? DEFAULT_RADIUS_M,
-        maxResults: 20,
-      });
-      if (!config.fixtureMode) ctx.cost(SEARCH_COST_USD);
+      let candidates: PlaceResult[];
+
+      if (input.fromLeads) {
+        const leads = leadsFor(vertical.slug, input.city);
+        if (leads.length === 0) {
+          warnings.push(
+            `No leads in data/leads.json for vertical "${vertical.slug}"` +
+              (input.city ? ` in ${input.city}` : '') + '. Run `npm run import-leads`.',
+          );
+        }
+        if (config.fixtureMode && leads.length > 0) {
+          warnings.push(
+            'FIXTURE_MODE ignores the search query, so --from-leads cannot resolve real ' +
+              'names offline. These results are fixtures, not your leads.',
+          );
+        }
+
+        // One lookup per name. Deduped by place_id because two lead entries can resolve
+        // to the same business — a multi-trade contractor listed under both trades.
+        const found = new Map<string, PlaceResult>();
+        for (const lead of leads) {
+          const matches = await searchPlaces({
+            vertical: vertical.slug,
+            textQuery: `${lead.name} ${lead.city}`,
+            maxResults: 1,
+          });
+          searchCalls++;
+          if (!config.fixtureMode) ctx.cost(SEARCH_COST_USD);
+
+          const top = matches[0];
+          if (!top) {
+            warnings.push(`Places found nothing for "${lead.name}" — check the spelling.`);
+            continue;
+          }
+          found.set(top.id, top);
+        }
+        candidates = [...found.values()];
+        ctx.note('leads_requested', leads.length);
+        ctx.note('leads_resolved', candidates.length);
+      } else {
+        candidates = await searchPlaces({
+          vertical: vertical.slug,
+          textQuery: `${vertical.display_name} in ${city}`,
+          radiusMeters: input.radiusMeters ?? DEFAULT_RADIUS_M,
+          maxResults: 20,
+        });
+        searchCalls++;
+        if (!config.fixtureMode) ctx.cost(SEARCH_COST_USD);
+      }
 
       // --- filter before spending -------------------------------------------------
       const allIds = candidates.map((p) => p.id);
@@ -169,7 +219,9 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
         leads,
         qualified,
         rejected,
-        costUsd: config.fixtureMode ? 0 : SEARCH_COST_USD + limiter.used() * DETAILS_COST_USD,
+        costUsd: config.fixtureMode
+          ? 0
+          : searchCalls * SEARCH_COST_USD + limiter.used() * DETAILS_COST_USD,
         costIsEstimated: COSTS_ARE_ESTIMATES,
         warnings,
       };

@@ -24,17 +24,34 @@ function flag(name: string): number | undefined {
 
 async function main(): Promise<void> {
   if (!vertical) {
-    console.error('Usage: npm run discover <vertical> [--radius m] [--target n] [--city "Name, ST"]');
+    console.error(
+      'Usage: npm run discover <vertical> [--radius m] [--target n] [--city "Name, ST"] [--from-leads]\n' +
+        '  --from-leads  resolve the names in data/leads.json instead of searching the category',
+    );
     process.exitCode = 1;
     return;
   }
 
+  // npm re-splits quoted arguments on whitespace, so `--city "the-second-market, FL"`
+  // arrives as two argv entries. Take everything up to the next flag.
   const cityIndex = args.indexOf('--city');
+  const city =
+    cityIndex === -1
+      ? undefined
+      : (() => {
+          const parts: string[] = [];
+          for (const a of args.slice(cityIndex + 1)) {
+            if (a.startsWith('--')) break;
+            parts.push(a);
+          }
+          return parts.join(' ').trim() || undefined;
+        })();
   const result = await runDiscovery(WORKSPACE, {
     vertical,
     radiusMeters: flag('radius'),
     targetCount: flag('target'),
-    ...(cityIndex !== -1 ? { city: args[cityIndex + 1] } : {}),
+    fromLeads: args.includes('--from-leads'),
+    ...(city ? { city } : {}),
   });
 
   console.log(

@@ -42,6 +42,8 @@ packages/video/.tmp/
 data/local/
 data/*.json
 !data/*.example.json
+# leads.json is derived from Leads/*.md by `npm run import-leads` — regenerate it
+!data/leads.json
 *.csv
 !*.example.csv
 *.sqlite
