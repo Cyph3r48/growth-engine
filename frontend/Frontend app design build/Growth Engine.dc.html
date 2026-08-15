@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@125,400..700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;padding:0;background:#08090A;color:#F5F3EC;font-family:'Instrument Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+input{font-family:inherit}
+a{color:#B98CFF;text-decoration:none}
+a:hover{color:#cbaaff}
+:focus-visible{outline:2px solid #B98CFF;outline-offset:2px}
+body::after{content:'';position:fixed;inset:0;z-index:2;pointer-events:none;opacity:.045;background-image:url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%27180%27%20height=%27180%27%3E%3Cfilter%20id=%27n%27%3E%3CfeTurbulence%20type=%27fractalNoise%27%20baseFrequency=%270.85%27%20numOctaves=%273%27/%3E%3C/filter%3E%3Crect%20width=%27180%27%20height=%27180%27%20filter=%27url%28%23n%29%27/%3E%3C/svg%3E)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(245,243,236,.14);border-radius:6px;border:3px solid transparent;background-clip:content-box}
+@keyframes gA{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(6vw,4vh,0) scale(1.12)}100%{transform:translate3d(0,0,0) scale(1)}}
+@keyframes gB{0%{transform:translate3d(0,0,0) scale(1.05)}50%{transform:translate3d(-7vw,5vh,0) scale(.92)}100%{transform:translate3d(0,0,0) scale(1.05)}}
+@keyframes gC{0%{transform:translate3d(0,0,0) scale(.95)}50%{transform:translate3d(4vw,-6vh,0) scale(1.15)}100%{transform:translate3d(0,0,0) scale(.95)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+
+<div style="position:fixed;inset:0;overflow:hidden;z-index:0;background:#08090A">
+<div style="position:absolute;top:-18vh;left:-8vw;width:70vw;height:70vw;border-radius:50%;filter:blur(90px);background:radial-gradient(circle at 50% 50%, rgba(104,114,124,.5), rgba(104,114,124,0) 65%);animation:gA 58s ease-in-out infinite;{{ ambientOff }}"></div>
+<div style="position:absolute;top:-10vh;right:-14vw;width:62vw;height:62vw;border-radius:50%;filter:blur(100px);background:radial-gradient(circle at 50% 50%, rgba(74,82,90,.62), rgba(74,82,90,0) 65%);animation:gB 67s ease-in-out infinite;{{ ambientOff }}"></div>
+<div style="position:absolute;bottom:-30vh;left:22vw;width:58vw;height:58vw;border-radius:50%;filter:blur(110px);background:radial-gradient(circle at 50% 50%, rgba(126,136,146,.3), rgba(126,136,146,0) 62%);animation:gC 44s ease-in-out infinite;{{ ambientOff }}"></div>
+<div style="position:absolute;inset:0;background:linear-gradient(180deg, rgba(8,9,10,.42) 0%, rgba(8,9,10,.78) 58%, rgba(8,9,10,.96) 100%)"></div>
+</div>
+
+<div style="position:relative;z-index:3;display:flex;min-height:100vh">
+
+<nav onMouseEnter="{{ openRail }}" onMouseLeave="{{ closeRail }}" style="position:sticky;top:0;height:100vh;flex:none;display:flex;flex-direction:column;gap:2px;padding:18px 10px;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border-right:1px solid rgba(255,255,255,.07);transition:width 160ms cubic-bezier(.2,0,0,1);overflow:hidden;width:{{ railW }}">
+  <div style="display:flex;align-items:center;gap:12px;padding:6px 8px 22px">
+    <div style="flex:none;width:26px;height:26px;border-radius:7px;background:#B98CFF;opacity:.95"></div>
+    <span style="font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:14px;white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Growth Engine</span>
+  </div>
+
+  <button onClick="{{ goQueue }}" style="display:flex;align-items:center;gap:14px;padding:10px 10px;border-radius:10px;font-size:13.5px;text-align:left;transition:background 140ms;background:{{ nav.queue.bg }};color:{{ nav.queue.fg }}">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style="flex:none"><rect x="2.5" y="2.5" width="13" height="5" rx="1.6" stroke="currentColor" stroke-width="1.4"/><rect x="2.5" y="10.5" width="13" height="5" rx="1.6" stroke="currentColor" stroke-width="1.4" opacity=".45"/></svg>
+    <span style="white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Approvals</span>
+    <span style="margin-left:auto;font-family:'JetBrains Mono',monospace;font-size:11px;padding:1px 6px;border-radius:5px;background:rgba(159,239,196,.16);color:#9FEFC4;white-space:nowrap;opacity:{{ labelOp }}">{{ pending }}</span>
+  </button>
+  <button onClick="{{ goBoard }}" style="display:flex;align-items:center;gap:14px;padding:10px 10px;border-radius:10px;font-size:13.5px;text-align:left;transition:background 140ms;background:{{ nav.board.bg }};color:{{ nav.board.fg }}">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style="flex:none"><rect x="2.5" y="3.5" width="3.6" height="11" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="7.7" y="3.5" width="3.6" height="7.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/><rect x="12.9" y="3.5" width="3.1" height="9.5" rx="1.2" stroke="currentColor" stroke-width="1.4" opacity=".5"/></svg>
+    <span style="white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Pipeline</span>
+  </button>
+  <button onClick="{{ goLog }}" style="display:flex;align-items:center;gap:14px;padding:10px 10px;border-radius:10px;font-size:13.5px;text-align:left;transition:background 140ms;background:{{ nav.log.bg }};color:{{ nav.log.fg }}">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style="flex:none"><path d="M3 5h12M3 9h8M3 13h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    <span style="white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Agent activity</span>
+  </button>
+  <button onClick="{{ goPerf }}" style="display:flex;align-items:center;gap:14px;padding:10px 10px;border-radius:10px;font-size:13.5px;text-align:left;transition:background 140ms;background:{{ nav.perf.bg }};color:{{ nav.perf.fg }}">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style="flex:none"><path d="M3 13.5L7 9l3 2.2 5-6.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span style="white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Performance</span>
+  </button>
+  <button onClick="{{ goHealth }}" style="display:flex;align-items:center;gap:14px;padding:10px 10px;border-radius:10px;font-size:13.5px;text-align:left;transition:background 140ms;background:{{ nav.health.bg }};color:{{ nav.health.fg }}">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style="flex:none"><circle cx="9" cy="9" r="6.3" stroke="currentColor" stroke-width="1.4"/><circle cx="9" cy="9" r="2.1" fill="currentColor" opacity=".55"/></svg>
+    <span style="white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Client health</span>
+  </button>
+  <button onClick="{{ goCost }}" style="display:flex;align-items:center;gap:14px;padding:10px 10px;border-radius:10px;font-size:13.5px;text-align:left;transition:background 140ms;background:{{ nav.cost.bg }};color:{{ nav.cost.fg }}">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" style="flex:none"><rect x="2.5" y="4.5" width="13" height="9" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 8h13" stroke="currentColor" stroke-width="1.4"/></svg>
+    <span style="white-space:nowrap;transition:opacity 140ms;opacity:{{ labelOp }}">Cost and budget</span>
+  </button>
+
+  <div style="margin-top:auto;display:flex;align-items:center;gap:12px;padding:10px;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#8A93A6">
+    <div style="flex:none;width:6px;height:6px;border-radius:50%;background:{{ agentDot }}"></div>
+    <span style="white-space:nowrap;opacity:{{ labelOp }}">{{ agentStatus }}</span>
+  </div>
+</nav>
+
+<div style="flex:1;min-width:0;display:flex;flex-direction:column">
+
+<header style="position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:26px;padding:0 24px;height:62px;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border-bottom:1px solid rgba(255,255,255,.07)">
+  <div style="display:flex;align-items:center;gap:12px;min-width:230px">
+    <div style="display:flex;flex-direction:column;gap:5px">
+      <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Weekly spend</span>
+      <div style="display:flex;align-items:baseline;gap:7px">
+        <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:{{ budgetColor }}">{{ spendLabel }}</span>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">/ {{ ceilingLabel }}</span>
+      </div>
+    </div>
+    <div style="flex:1;min-width:70px;height:5px;border-radius:3px;background:rgba(245,243,236,.1);overflow:hidden;align-self:flex-end;margin-bottom:2px">
+      <div style="height:100%;border-radius:3px;transition:width 200ms;width:{{ budgetPct }};background:{{ budgetColor }}"></div>
+    </div>
+  </div>
+
+  <button onClick="{{ goQueue }}" style="display:flex;align-items:center;gap:9px;padding:7px 12px;border-radius:9px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.04);font-size:13px" style-hover="background:rgba(255,255,255,.08)">
+    <span style="color:#8A93A6">Pending approvals</span>
+    <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#9FEFC4">{{ pending }}</span>
+  </button>
+
+  <div style="margin-left:auto;display:flex;align-items:center;gap:14px">
+    <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">{{ killLabel }}</span>
+    <button onClick="{{ toggleKill }}" style="display:flex;align-items:center;gap:10px;padding:7px 13px;border-radius:9px;font-size:13px;font-weight:500;transition:all 150ms cubic-bezier(.2,0,0,1);border:1px solid {{ killBorder }};background:{{ killBg }};color:{{ killFg }}">
+      <span style="width:7px;height:7px;border-radius:50%;background:{{ killDot }}"></span>{{ killAction }}
+    </button>
+  </div>
+</header>
+
+<sc-if value="{{ killed }}" hint-placeholder-val="{{ false }}">
+<div style="padding:11px 24px;background:rgba(232,106,124,.14);border-bottom:1px solid rgba(232,106,124,.3);font-size:13px;color:#F5F3EC">All agents halted. Nothing is running and nothing will send. Resume when you're ready — the queue is preserved.</div>
+</sc-if>
+
+<main style="flex:1;width:100%;max-width:1440px;margin:0 auto;padding:28px 24px 56px">
+
+<sc-if value="{{ isQueue }}" hint-placeholder-val="{{ true }}">
+<div>
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:22px">
+    <div>
+      <h1 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:24px;letter-spacing:-.015em">Approval queue</h1>
+      <p style="margin:6px 0 0;font-size:13px;color:#8A93A6">{{ queueSub }}</p>
+    </div>
+    <div style="display:flex;gap:8px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#9FEFC4">
+      <span style="padding:5px 9px;border-radius:7px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07)">J / K to move</span>
+      <span style="padding:5px 9px;border-radius:7px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07)">A approve</span>
+    </div>
+  </div>
+
+  <sc-if value="{{ hasItem }}" hint-placeholder-val="{{ true }}">
+  <div style="display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:20px;align-items:start;transition:transform 200ms cubic-bezier(.2,0,0,1),opacity 200ms cubic-bezier(.2,0,0,1);transform:{{ exitTransform }};opacity:{{ exitOpacity }}">
+
+    <section style="border-radius:16px;padding:26px;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border:1px solid rgba(255,255,255,.09);border-top-color:rgba(255,255,255,.16)">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:20px">
+        <div style="min-width:0">
+          <div style="display:flex;align-items:center;gap:9px;margin-bottom:12px">
+            <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;padding:3px 7px;border-radius:5px;background:rgba(185,140,255,.16);color:#B98CFF">{{ item.kind }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">{{ item.id }}</span>
+          </div>
+          <h2 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:500;font-size:24px;letter-spacing:-.015em">{{ item.business }}</h2>
+          <p style="margin:7px 0 0;font-size:13px;color:#8A93A6">{{ item.meta }}</p>
+        </div>
+        <dc-import name="ScoreArc" score="{{ item.score }}" comps="{{ item.comps }}" size="{{ 108 }}" hint-size="108px,108px"></dc-import>
+      </div>
+
+      <div style="margin-top:24px;padding-top:20px;border-top:1px solid rgba(255,255,255,.08)">
+        <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">The finding</span>
+        <p style="margin:10px 0 0;font-size:18px;line-height:1.45;text-wrap:pretty">{{ item.finding }}</p>
+      </div>
+
+      <div style="margin-top:20px;padding:16px 18px;border-radius:12px;background:rgba(7,11,24,.4);border:1px solid rgba(255,255,255,.06)">
+        <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Outgoing copy</span>
+        <p style="margin:9px 0 0;font-size:14px;line-height:1.6;color:#F5F3EC;text-wrap:pretty">{{ item.draft }}</p>
+        <div style="margin-top:12px;display:flex;gap:16px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">
+          <span>{{ item.channel }}</span><span>{{ item.length }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section style="border-radius:16px;padding:24px;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border:1px solid rgba(255,255,255,.09);border-top-color:rgba(255,255,255,.16)">
+      <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Evidence</span>
+
+      <blockquote style="margin:14px 0 0;padding:0 0 0 14px;border-left:2px solid rgba(185,140,255,.5);font-size:15px;line-height:1.55;color:#F5F3EC;text-wrap:pretty">{{ item.quote }}</blockquote>
+      <p style="margin:9px 0 0 14px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">{{ item.quoteMeta }}</p>
+
+      <div style="margin-top:22px;padding-top:18px;border-top:1px solid rgba(255,255,255,.08)">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px">
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Revenue range claimed</span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:15px;color:#F5F3EC">{{ item.range }}</span>
+        </div>
+        <div style="margin-top:12px;height:6px;border-radius:3px;background:rgba(245,243,236,.09);position:relative;overflow:hidden">
+          <div style="position:absolute;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,#8E79E0,#CDB4FF);left:{{ item.rangeLeft }};width:{{ item.rangeWidth }}"></div>
+        </div>
+        <p style="margin:9px 0 0;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#8A93A6">Same range bar the audit video shows</p>
+      </div>
+
+      <div style="margin-top:22px;padding-top:18px;border-top:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:0">
+        <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6;margin-bottom:10px">Inputs that produced it</span>
+        <sc-for list="{{ item.inputs }}" as="row" hint-placeholder-count="5">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:14px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)">
+            <span style="font-size:13px;color:#8A93A6">{{ row.k }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#F5F3EC;text-align:right">{{ row.v }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+  </div>
+
+  <div style="margin-top:20px;display:flex;align-items:center;gap:24px;padding:16px 20px;border-radius:14px;background:rgba(16,18,20,.58);border:1px solid rgba(255,255,255,.07)">
+    <div style="display:flex;align-items:center;gap:10px">
+      <input value="{{ reason }}" onChange="{{ setReason }}" placeholder="One-word reason" aria-label="Rejection reason" style="width:150px;padding:9px 12px;border-radius:9px;background:rgba(245,243,236,.05);border:1px solid rgba(255,255,255,.1);color:#F5F3EC;font-size:13px;outline:none">
+      <button onClick="{{ reject }}" disabled="{{ rejectDisabled }}" style="padding:11px 18px;border-radius:10px;font-size:13.5px;font-weight:500;transition:all 150ms cubic-bezier(.2,0,0,1);border:1px solid {{ rejectBorder }};color:{{ rejectFg }};background:{{ rejectBg }};cursor:{{ rejectCursor }}">Reject and drop the claim</button>
+    </div>
+    <p style="margin:0;flex:1;min-width:0;font-size:12px;color:#8A93A6;text-align:center;text-wrap:pretty">{{ footHint }}</p>
+    <button onClick="{{ approve }}" style="padding:12px 22px;border-radius:10px;font-size:14px;font-weight:600;color:#121315;background:#B98CFF;transition:all 150ms cubic-bezier(.2,0,0,1)" style-hover="background:#cbaaff;transform:translateY(-2px)">Approve and queue for send</button>
+  </div>
+  </sc-if>
+
+  <sc-if value="{{ queueClear }}" hint-placeholder-val="{{ false }}">
+  <div style="margin-top:8px;border-radius:16px;padding:70px 40px;text-align:center;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border:1px solid rgba(255,255,255,.09);border-top-color:rgba(255,255,255,.16)">
+    <h2 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:40px;letter-spacing:-.02em;color:#7FE3C6">Queue clear</h2>
+    <p style="margin:14px auto 0;max-width:420px;font-size:15px;line-height:1.6;color:#8A93A6;text-wrap:pretty">Everything waiting on you is handled. The next audits land when the discovery run finishes at 06:00.</p>
+    <button onClick="{{ refill }}" style="margin-top:24px;padding:10px 18px;border-radius:10px;font-size:13.5px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05)" style-hover="background:rgba(255,255,255,.09)">Load a fresh batch</button>
+  </div>
+  </sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isBoard }}" hint-placeholder-val="{{ false }}">
+<div>
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:22px">
+    <div>
+      <h1 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:24px;letter-spacing:-.015em">Pipeline</h1>
+      <p style="margin:6px 0 0;font-size:13px;color:#8A93A6">Drag a card to override its stage. Amber left edge means no movement in 9 days.</p>
+    </div>
+    <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">{{ boardCount }} leads and clients</span>
+  </div>
+  <div style="display:grid;gap:14px;grid-template-columns:repeat(5,minmax(190px,1fr))">
+    <sc-for list="{{ columns }}" as="col" hint-placeholder-count="5">
+      <div onDragOver="{{ col.onDragOver }}" onDrop="{{ col.onDrop }}" style="border-radius:14px;padding:14px;min-height:420px;background:rgba(30,34,39,.55);backdrop-filter:blur(20px) saturate(140%);border:1px solid rgba(255,255,255,.08);border-top-color:rgba(255,255,255,.15);display:flex;flex-direction:column;gap:10px;transition:background 140ms;{{ col.hot }}">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 2px 6px">
+          <span style="font-size:12.5px;font-weight:500;color:#F5F3EC">{{ col.name }}</span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#8A93A6">{{ col.count }}</span>
+        </div>
+        <sc-for list="{{ col.cards }}" as="c" hint-placeholder-count="3">
+          <div draggable="{{ true }}" onDragStart="{{ c.onDragStart }}" style="display:flex;gap:12px;align-items:center;padding:12px;border-radius:10px;background:rgba(16,18,20,.62);border:1px solid rgba(255,255,255,.07);border-left:{{ c.edge }};cursor:grab;transition:transform 140ms cubic-bezier(.2,0,0,1),border-top-color 140ms" style-hover="transform:translateY(-2px);border-top-color:rgba(255,255,255,.22)">
+            <div style="min-width:0;flex:1">
+              <p style="margin:0;font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.business }}</p>
+              <p style="margin:5px 0 0;font-size:11.5px;color:#8A93A6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.category }}</p>
+              <p style="margin:6px 0 0;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:{{ c.ageColor }}">{{ c.age }}</p>
+            </div>
+            <dc-import name="ScoreArc" score="{{ c.score }}" comps="{{ c.comps }}" size="{{ 46 }}" hint-size="46px,46px"></dc-import>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isLog }}" hint-placeholder-val="{{ false }}">
+<div>
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:22px">
+    <div>
+      <h1 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:24px;letter-spacing:-.015em">Agent activity</h1>
+      <p style="margin:6px 0 0;font-size:13px;color:#8A93A6">{{ logSub }}</p>
+    </div>
+  </div>
+  <div style="border-radius:14px;overflow:hidden;background:rgba(16,18,20,.62);border:1px solid rgba(255,255,255,.08)">
+    <div style="display:grid;grid-template-columns:96px 118px 1fr 92px 76px;gap:14px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.08);font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">
+      <span>Time</span><span>Agent</span><span>Event</span><span>Duration</span><span>Cost</span>
+    </div>
+    <sc-for list="{{ logRows }}" as="r" hint-placeholder-count="12">
+      <div style="display:grid;grid-template-columns:96px 118px 1fr 92px 76px;gap:14px;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.04);font-family:'JetBrains Mono',monospace;font-size:12px;align-items:center;{{ r.rowBg }}">
+        <span style="color:#8A93A6">{{ r.time }}</span>
+        <span style="color:#B98CFF">{{ r.agent }}</span>
+        <span style="color:#F5F3EC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:9px"><span style="flex:none;width:6px;height:6px;border-radius:50%;background:{{ r.dot }};{{ r.dotAnim }}"></span>{{ r.event }}</span>
+        <span style="color:#8A93A6">{{ r.dur }}</span>
+        <span style="color:#8A93A6">{{ r.cost }}</span>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isPerf }}" hint-placeholder-val="{{ false }}">
+<div>
+  <div style="margin-bottom:22px">
+    <h1 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:24px;letter-spacing:-.015em">Performance</h1>
+    <p style="margin:6px 0 0;font-size:13px;color:#8A93A6">Conversion rate by discovery score. If this line is flat, the scoring weights are wrong.</p>
+  </div>
+  <section style="border-radius:16px;padding:28px 28px 22px;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border:1px solid rgba(255,255,255,.09);border-top-color:rgba(255,255,255,.16)">
+    <div style="display:flex;align-items:baseline;gap:34px;margin-bottom:24px">
+      <div>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Booked call rate, 80+</span>
+        <p style="margin:6px 0 0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:40px;letter-spacing:-.02em">{{ topRate }}</p>
+      </div>
+      <div>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Lift over 40–59</span>
+        <p style="margin:6px 0 0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:40px;letter-spacing:-.02em;color:#7FE3C6">{{ lift }}</p>
+      </div>
+      <div>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Audits sent, 30 days</span>
+        <p style="margin:6px 0 0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:40px;letter-spacing:-.02em">{{ sent }}</p>
+      </div>
+    </div>
+    <svg viewBox="0 0 1000 300" style="width:100%;height:auto;display:block;overflow:visible" data-om-raster="true">
+      <sc-for list="{{ gridLines }}" as="g" hint-placeholder-count="5">
+        <line x1="0" x2="1000" y1="{{ g.y }}" y2="{{ g.y }}" stroke="rgba(245,243,236,.08)" stroke-width="1"></line>
+      </sc-for>
+      <sc-for list="{{ buckets }}" as="b" hint-placeholder-count="5">
+        <rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="4" fill="{{ b.fill }}"></rect>
+      </sc-for>
+      <path d="{{ perfPath }}" fill="none" stroke="#9FEFC4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></path>
+      <sc-for list="{{ buckets }}" as="b" hint-placeholder-count="5">
+        <circle cx="{{ b.cx }}" cy="{{ b.cy }}" r="4.5" fill="#0E1012" stroke="#9FEFC4" stroke-width="2.5"></circle>
+      </sc-for>
+      <sc-for list="{{ buckets }}" as="b" hint-placeholder-count="5">
+        <text x="{{ b.cx }}" y="{{ b.labelY }}" text-anchor="middle" fill="#8A93A6" font-family="JetBrains Mono, monospace" font-size="15">{{ b.label }}</text>
+      </sc-for>
+      <sc-for list="{{ buckets }}" as="b" hint-placeholder-count="5">
+        <text x="{{ b.cx }}" y="{{ b.valueY }}" text-anchor="middle" fill="#F5F3EC" font-family="JetBrains Mono, monospace" font-size="16">{{ b.value }}</text>
+      </sc-for>
+    </svg>
+    <p style="margin:14px 0 0;font-size:12.5px;color:#8A93A6">Bars are audits sent per bucket, line is the booked-call rate. n = {{ sent }} over 30 days.</p>
+  </section>
+</div>
+</sc-if>
+
+<sc-if value="{{ isHealth }}" hint-placeholder-val="{{ false }}">
+<div>
+  <div style="margin-bottom:22px">
+    <h1 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:24px;letter-spacing:-.015em">Client health</h1>
+    <p style="margin:6px 0 0;font-size:13px;color:#8A93A6">Six clients. Answer rate and minutes handled against what they pay for.</p>
+  </div>
+  <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">
+    <sc-for list="{{ clients }}" as="cl" hint-placeholder-count="6">
+      <div style="border-radius:12px;padding:18px;background:rgba(16,18,20,.62);border:1px solid rgba(255,255,255,.07);transition:transform 140ms cubic-bezier(.2,0,0,1)" style-hover="transform:translateY(-2px)">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
+          <div style="min-width:0">
+            <p style="margin:0;font-size:14.5px;font-weight:500">{{ cl.name }}</p>
+            <p style="margin:5px 0 0;font-size:12px;color:#8A93A6">{{ cl.plan }}</p>
+          </div>
+          <span style="flex:none;font-family:'JetBrains Mono',monospace;font-size:10.5px;padding:3px 8px;border-radius:6px;background:{{ cl.badgeBg }};color:{{ cl.badgeFg }}">{{ cl.state }}</span>
+        </div>
+        <div style="margin-top:16px;display:flex;gap:22px">
+          <div><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#8A93A6">Answered</span><p style="margin:5px 0 0;font-family:'JetBrains Mono',monospace;font-size:15px">{{ cl.answered }}</p></div>
+          <div><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#8A93A6">Minutes</span><p style="margin:5px 0 0;font-family:'JetBrains Mono',monospace;font-size:15px">{{ cl.minutes }}</p></div>
+          <div><span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#8A93A6">MRR</span><p style="margin:5px 0 0;font-family:'JetBrains Mono',monospace;font-size:15px">{{ cl.mrr }}</p></div>
+        </div>
+        <div style="margin-top:14px;height:5px;border-radius:3px;background:rgba(245,243,236,.09);overflow:hidden">
+          <div style="height:100%;border-radius:3px;width:{{ cl.pct }};background:{{ cl.bar }}"></div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isCost }}" hint-placeholder-val="{{ false }}">
+<div>
+  <div style="margin-bottom:22px">
+    <h1 style="margin:0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:24px;letter-spacing:-.015em">Cost and budget</h1>
+    <p style="margin:6px 0 0;font-size:13px;color:#8A93A6">Week of 10 August. The ceiling is a hard stop, not a warning.</p>
+  </div>
+  <div style="display:grid;gap:16px;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);align-items:start">
+    <section style="border-radius:16px;padding:26px;background:rgba(30,34,39,.62);backdrop-filter:blur(24px) saturate(140%);border:1px solid rgba(255,255,255,.09);border-top-color:rgba(255,255,255,.16)">
+      <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">Spent this week</span>
+      <p style="margin:10px 0 0;font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:40px;letter-spacing:-.02em;color:{{ budgetColor }}">{{ spendLabel }}</p>
+      <p style="margin:8px 0 0;font-size:13px;color:#8A93A6">of {{ ceilingLabel }} ceiling · {{ budgetPct }} used</p>
+      <div style="margin-top:18px;height:8px;border-radius:4px;background:rgba(245,243,236,.09);overflow:hidden">
+        <div style="height:100%;border-radius:4px;width:{{ budgetPct }};background:{{ budgetColor }}"></div>
+      </div>
+      <p style="margin:16px 0 0;font-size:13px;line-height:1.6;color:#8A93A6;text-wrap:pretty">{{ budgetNote }}</p>
+    </section>
+    <section style="border-radius:16px;padding:26px;background:rgba(16,18,20,.58);border:1px solid rgba(255,255,255,.07)">
+      <span style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#8A93A6">By line item</span>
+      <div style="margin-top:14px;display:flex;flex-direction:column">
+        <sc-for list="{{ costRows }}" as="cr" hint-placeholder-count="5">
+          <div style="display:grid;grid-template-columns:1fr 92px 74px;gap:16px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.05)">
+            <div>
+              <p style="margin:0;font-size:13.5px">{{ cr.name }}</p>
+              <div style="margin-top:8px;height:4px;border-radius:2px;background:rgba(245,243,236,.08);overflow:hidden"><div style="height:100%;border-radius:2px;width:{{ cr.pct }};background:#8E79E0"></div></div>
+            </div>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#8A93A6">{{ cr.unit }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:13px;text-align:right">{{ cr.amount }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+  </div>
+</div>
+</sc-if>
+
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;ambient&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Shell&quot;},&quot;weeklyCeiling&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:60,&quot;min&quot;:20,&quot;max&quot;:200,&quot;unit&quot;:&quot;$&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Shell&quot;}}">
+const C = { void: '#08090A', ink: '#1E2227', gun: '#6A7280', violet: '#8E79E0', lilac: '#B98CFF', amber: '#B98CFF', mint: '#9FEFC4', rose: '#E86A7C', paper: '#F5F3EC', slate: '#8A93A6' };
+
+const comps = (a, b, c, d) => [
+  { k: 'Recency', w: 40, e: a }, { k: 'Reviews', w: 25, e: b },
+  { k: 'Rating', w: 20, e: c }, { k: 'Site gap', w: 15, e: d }
+];
+
+const QUEUE = [
+  {
+    id: 'AUD-4471', kind: 'Audit', business: 'Peak Dental Arts',
+    meta: 'Dentist · Briargate, the-target-market · 214 reviews · 4.6',
+    score: 84, comps: comps(0.95, 0.8, 0.85, 0.55),
+    finding: 'Nine callers in the last three months said the phone went unanswered during business hours. Two of them said they booked elsewhere the same day.',
+    quote: 'Called four times over two days to move an appointment and never got a person. Ended up switching to the practice down the road.',
+    quoteMeta: 'Google review · 12 Jul 2026 · 1 star · flagged by review-scan',
+    range: '$3,400 – $5,900 / mo', rangeLeft: '28%', rangeWidth: '34%',
+    channel: 'Email · audit video attached', length: '96 words',
+    draft: 'Hi — I pulled your recent reviews and found nine callers in three months who could not reach anyone during open hours. Two said they booked elsewhere. Short video below walks through the four calls that cost the most. If the numbers look wrong, tell me and I will drop it.',
+    inputs: [
+      { k: 'Place ID', v: 'ChIJk4rZ2fdOa4cRJ_9v' }, { k: 'Missed-call mentions', v: '9 of 214' },
+      { k: 'Avg new-patient value', v: '$1,180' }, { k: 'Assumed capture rate', v: '32%' },
+      { k: 'Discovery run', v: '13 Aug 06:00' }
+    ]
+  },
+  {
+    id: 'MSG-2210', kind: 'Follow-up message', business: 'Front Range Plumbing Co.',
+    meta: 'Plumber · Old Colorado City · 88 reviews · 4.8 · audit sent 6 days ago',
+    score: 71, comps: comps(0.6, 0.55, 0.9, 0.95),
+    finding: 'They opened the audit video twice and watched to the end, then went quiet. No site booking flow exists, so the only path in is the phone.',
+    quote: 'Great work but you have to catch them on the phone, which took me a week.',
+    quoteMeta: 'Google review · 28 Jun 2026 · 4 stars · corroborates the gap',
+    range: '$2,100 – $3,800 / mo', rangeLeft: '18%', rangeWidth: '26%',
+    channel: 'SMS · no attachment', length: '38 words',
+    draft: 'You watched the whole audit twice, so I will keep this short: the fix is a receptionist that answers after-hours calls and books straight into your calendar. Fifteen minutes this week?',
+    inputs: [
+      { k: 'Place ID', v: 'ChIJ7bQx1sZOa4cRTt2m' }, { k: 'Video completions', v: '2' },
+      { k: 'Days since audit', v: '6' }, { k: 'Website booking', v: 'none found' },
+      { k: 'Discovery run', v: '07 Aug 06:00' }
+    ]
+  },
+  {
+    id: 'AUD-4472', kind: 'Audit', business: 'Cheyenne Mountain Veterinary',
+    meta: 'Veterinarian · Broadmoor · 341 reviews · 4.4',
+    score: 62, comps: comps(0.45, 0.95, 0.6, 0.5),
+    finding: 'Hold times dominate the recent negative reviews. Six mentions of waits over ten minutes, three of them during the lunch hour.',
+    quote: 'Sat on hold eleven minutes to ask one question about a prescription refill.',
+    quoteMeta: 'Google review · 03 Aug 2026 · 2 stars · flagged by review-scan',
+    range: '$1,900 – $3,200 / mo', rangeLeft: '14%', rangeWidth: '22%',
+    channel: 'Email · audit video attached', length: '84 words',
+    draft: 'Hi — six of your recent reviews mention holds over ten minutes, mostly between noon and one. The video shows where those calls land. Worth ten minutes to see whether an AI receptionist covers the lunch gap.',
+    inputs: [
+      { k: 'Place ID', v: 'ChIJ2mLp84xOa4cRQa8k' }, { k: 'Hold-time mentions', v: '6 of 341' },
+      { k: 'Avg visit value', v: '$240' }, { k: 'Assumed capture rate', v: '28%' },
+      { k: 'Discovery run', v: '13 Aug 06:00' }
+    ]
+  }
+];
+
+const STAGES = ['Discovered', 'Audit sent', 'Contacted', 'Call booked', 'Client'];
+
+const LEADS = [
+  { id: 1, business: 'Peak Dental Arts', category: 'Dentist · Briargate', stage: 0, score: 84, comps: comps(.95, .8, .85, .55), days: 1 },
+  { id: 2, business: 'Summit Orthodontics', category: 'Orthodontist · Rockrimmon', stage: 0, score: 77, comps: comps(.8, .7, .8, .6), days: 2 },
+  { id: 3, business: 'Garden Auto Care', category: 'Auto repair · Garden of the Gods', stage: 0, score: 58, comps: comps(.5, .6, .55, .8), days: 11 },
+  { id: 4, business: 'Front Range Plumbing Co.', category: 'Plumber · Old Colorado City', stage: 1, score: 71, comps: comps(.6, .55, .9, .95), days: 6 },
+  { id: 5, business: 'Cheyenne Mtn Veterinary', category: 'Veterinarian · Broadmoor', stage: 1, score: 62, comps: comps(.45, .95, .6, .5), days: 3 },
+  { id: 6, business: 'Bijou Family Law', category: 'Attorney · Downtown', stage: 1, score: 55, comps: comps(.4, .45, .7, .9), days: 14 },
+  { id: 7, business: 'Templeton HVAC', category: 'HVAC · Templeton Gap', stage: 2, score: 80, comps: comps(.9, .7, .75, .8), days: 2 },
+  { id: 8, business: 'Manitou Med Spa', category: 'Med spa · the-target-market', stage: 2, score: 66, comps: comps(.55, .8, .65, .6), days: 9 },
+  { id: 9, business: 'Rampart Roofing', category: 'Roofer · Northgate', stage: 3, score: 88, comps: comps(1, .85, .8, .75), days: 1 },
+  { id: 10, business: 'Ivywild Dental', category: 'Dentist · Ivywild', stage: 3, score: 74, comps: comps(.7, .75, .85, .6), days: 4 },
+  { id: 11, business: 'Pikes Peak Pediatrics', category: 'Pediatrics · Central', stage: 4, score: 91, comps: comps(1, .9, .9, .8), days: 0 },
+  { id: 12, business: 'Broadmoor Chiropractic', category: 'Chiropractor · Broadmoor', stage: 4, score: 83, comps: comps(.85, .8, .85, .8), days: 0 },
+  { id: 13, business: 'Old North End Optical', category: 'Optometrist · Old North End', stage: 4, score: 79, comps: comps(.8, .75, .8, .75), days: 0 }
+];
+
+const LOG = [
+  { time: '09:14:02', agent: 'review-scan', event: 'Scanning 41 new reviews · Peak Dental Arts', dur: '—', cost: '—', live: true },
+  { time: '09:13:58', agent: 'audit-render', event: 'Rendering audit video 1080p · AUD-4472', dur: '—', cost: '—', live: true },
+  { time: '09:11:40', agent: 'discovery', event: 'Qualified 6 leads from 214 places, radius 18mi', dur: '4m 12s', cost: '$1.84' },
+  { time: '09:07:28', agent: 'scoring', event: 'Recomputed 213 discovery scores, weights v4', dur: '18s', cost: '$0.06' },
+  { time: '08:52:11', agent: 'sender', event: 'Sent audit to Templeton HVAC', dur: '2s', cost: '$0.01' },
+  { time: '08:52:09', agent: 'sender', event: 'Sent audit to Manitou Med Spa', dur: '2s', cost: '$0.01' },
+  { time: '08:44:03', agent: 'audit-render', event: 'Rendered audit video · AUD-4470', dur: '3m 51s', cost: '$0.42' },
+  { time: '08:31:57', agent: 'review-scan', event: 'No new reviews for 38 tracked places', dur: '46s', cost: '$0.11' },
+  { time: '08:12:22', agent: 'enrich', event: 'Resolved 22 place records, 3 missing websites', dur: '1m 07s', cost: '$0.24' },
+  { time: '07:58:40', agent: 'scoring', event: 'Flagged 2 leads stale past 9 days', dur: '4s', cost: '$0.01' },
+  { time: '07:41:15', agent: 'sender', event: 'Follow-up skipped · Bijou Family Law opted out', dur: '1s', cost: '—', warn: true },
+  { time: '06:00:00', agent: 'discovery', event: 'Daily discovery run started · the-target-market', dur: '6m 30s', cost: '$2.10' }
+];
+
+const CLIENTS = [
+  { name: 'Pikes Peak Pediatrics', plan: 'After-hours · 400 min', answered: '98%', minutes: '312', mrr: '$890', pct: 78, state: 'Healthy' },
+  { name: 'Broadmoor Chiropractic', plan: 'Full day · 250 min', answered: '96%', minutes: '241', mrr: '$640', pct: 96, state: 'At ceiling' },
+  { name: 'Old North End Optical', plan: 'After-hours · 200 min', answered: '94%', minutes: '88', mrr: '$540', pct: 44, state: 'Healthy' },
+  { name: 'Rampart Roofing', plan: 'Full day · 300 min', answered: '89%', minutes: '104', mrr: '$720', pct: 35, state: 'Churn risk' },
+  { name: 'Ivywild Dental', plan: 'After-hours · 150 min', answered: '97%', minutes: '119', mrr: '$450', pct: 79, state: 'Healthy' },
+  { name: 'Templeton HVAC', plan: 'Trial · 100 min', answered: '92%', minutes: '61', mrr: '$0', pct: 61, state: 'Trial · day 6' }
+];
+
+const BUCKETS = [
+  { label: '20–39', value: '2%', rate: 2, sent: 41 },
+  { label: '40–59', value: '6%', rate: 6, sent: 68 },
+  { label: '60–79', value: '14%', rate: 14, sent: 74 },
+  { label: '80–89', value: '27%', rate: 27, sent: 39 },
+  { label: '90+', value: '38%', rate: 38, sent: 12 }
+];
+
+const COSTS = [
+  { name: 'Audit video rendering', unit: '31 videos', amount: '$13.02', pct: 62 },
+  { name: 'Discovery and enrichment', unit: '7 runs', amount: '$14.70', pct: 70 },
+  { name: 'Review scanning', unit: '1,940 reviews', amount: '$8.90', pct: 42 },
+  { name: 'Scoring and drafting', unit: '213 leads', amount: '$5.40', pct: 26 },
+  { name: 'Delivery (email + SMS)', unit: '46 sends', amount: '$0.46', pct: 4 }
+];
+
+class Component extends DCLogic {
+  state = {
+    screen: 'queue', railOpen: false, killed: false,
+    idx: 0, reason: '', exiting: null, cleared: false,
+    leads: LEADS, dragId: null, hotStage: null
+  };
+
+  componentDidMount() {
+    this._key = (e) => {
+      if (this.state.screen !== 'queue') return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if (e.key === 'j') this.advance(1);
+      if (e.key === 'k') this.advance(-1);
+      if (e.key === 'a') this.decide('approve');
+    };
+    window.addEventListener('keydown', this._key);
+  }
+  componentWillUnmount() { window.removeEventListener('keydown', this._key); }
+
+  advance(d) {
+    const n = QUEUE.length - this.state.idx;
+    if (n <= 1 && d > 0) return;
+    this.setState((s) => ({ idx: Math.max(0, Math.min(QUEUE.length - 1, s.idx + d)), reason: '' }));
+  }
+
+  decide(kind) {
+    if (this.state.exiting) return;
+    this.setState({ exiting: kind });
+    setTimeout(() => {
+      this.setState((s) => {
+        const next = s.idx + 1;
+        return next >= QUEUE.length
+          ? { exiting: null, cleared: true, reason: '' }
+          : { exiting: null, idx: next, reason: '' };
+      });
+    }, 200);
+  }
+
+  move(stage) {
+    const id = this.state.dragId;
+    this.setState((s) => ({
+      hotStage: null, dragId: null,
+      leads: id == null ? s.leads : s.leads.map((l) => (l.id === id ? { ...l, stage, days: l.days } : l))
+    }));
+  }
+
+  navPair(key) {
+    const on = this.state.screen === key;
+    return { bg: on ? 'rgba(245,243,236,0.09)' : 'transparent', fg: on ? C.paper : C.slate };
+  }
+
+  renderVals() {
+    const s = this.state;
+    const ceiling = this.props.weeklyCeiling ?? 60;
+    const spend = 50.4;
+    const pct = Math.round((spend / ceiling) * 100);
+    const overBudget = pct >= 80;
+    const item = QUEUE[s.idx] || QUEUE[0];
+    const remaining = QUEUE.length - s.idx;
+    const clear = s.cleared;
+    const exit = s.exiting;
+
+    const columns = STAGES.map((name, i) => {
+      const cards = s.leads.filter((l) => l.stage === i).map((l) => ({
+        ...l,
+        edge: l.days >= 9 ? '2px solid ' + C.amber : '1px solid rgba(255,255,255,0.07)',
+        age: l.stage === 4 ? 'Active client' : l.days === 0 ? 'Today' : l.days + 'd since last move',
+        ageColor: l.days >= 9 ? C.amber : C.slate,
+        onDragStart: () => this.setState({ dragId: l.id })
+      }));
+      return {
+        name, cards, count: cards.length,
+        hot: s.hotStage === i ? 'background:rgba(123,92,255,0.14)' : '',
+        onDragOver: (e) => { e.preventDefault(); if (s.hotStage !== i) this.setState({ hotStage: i }); },
+        onDrop: (e) => { e.preventDefault(); this.move(i); }
+      };
+    });
+
+    const maxSent = Math.max(...BUCKETS.map((b) => b.sent));
+    const H = 210, TOP = 40, band = 1000 / BUCKETS.length;
+    const buckets = BUCKETS.map((b, i) => {
+      const cx = band * i + band / 2;
+      const h = (b.sent / maxSent) * H * 0.72;
+      const cy = TOP + H - (b.rate / 40) * H;
+      return {
+        ...b, cx, cy: +cy.toFixed(1),
+        x: cx - 46, w: 92, h: +h.toFixed(1), y: +(TOP + H - h).toFixed(1),
+        fill: 'rgba(142,121,224,0.22)',
+        labelY: TOP + H + 34, valueY: +(cy - 16).toFixed(1)
+      };
+    });
+    const perfPath = buckets.map((b, i) => (i ? 'L' : 'M') + b.cx.toFixed(1) + ' ' + b.cy).join(' ');
+    const gridLines = [0, 0.25, 0.5, 0.75, 1].map((f) => ({ y: +(TOP + H * f).toFixed(1) }));
+
+    return {
+      ambientOff: this.props.ambient === false ? 'animation:none' : '',
+      railW: (s.railOpen ? 220 : 68) + 'px',
+      labelOp: s.railOpen ? 1 : 0,
+      openRail: () => this.setState({ railOpen: true }),
+      closeRail: () => this.setState({ railOpen: false }),
+      nav: {
+        queue: this.navPair('queue'), board: this.navPair('board'), log: this.navPair('log'),
+        perf: this.navPair('perf'), health: this.navPair('health'), cost: this.navPair('cost')
+      },
+      goQueue: () => this.setState({ screen: 'queue' }),
+      goBoard: () => this.setState({ screen: 'board' }),
+      goLog: () => this.setState({ screen: 'log' }),
+      goPerf: () => this.setState({ screen: 'perf' }),
+      goHealth: () => this.setState({ screen: 'health' }),
+      goCost: () => this.setState({ screen: 'cost' }),
+
+      isQueue: s.screen === 'queue', isBoard: s.screen === 'board', isLog: s.screen === 'log',
+      isPerf: s.screen === 'perf', isHealth: s.screen === 'health', isCost: s.screen === 'cost',
+
+      pending: clear ? 0 : remaining,
+      spendLabel: '$' + spend.toFixed(2),
+      ceilingLabel: '$' + ceiling.toFixed(2),
+      budgetPct: pct + '%',
+      budgetColor: overBudget ? C.amber : C.paper,
+      budgetNote: overBudget
+        ? 'Past 80% of the ceiling. Discovery radius drops to 12 miles automatically at 95%, and sends stop at 100%.'
+        : 'Under the ceiling with room to widen the discovery radius.',
+
+      killed: s.killed,
+      killLabel: s.killed ? 'Agents halted' : 'Agents running',
+      killAction: s.killed ? 'Resume all agents' : 'Halt all agents',
+      killBg: s.killed ? 'rgba(159,239,196,0.14)' : 'rgba(245,243,236,0.05)',
+      killBorder: s.killed ? 'rgba(159,239,196,0.4)' : 'rgba(255,255,255,0.12)',
+      killFg: s.killed ? C.mint : C.paper,
+      killDot: s.killed ? C.rose : C.mint,
+      toggleKill: () => this.setState((p) => ({ killed: !p.killed })),
+      agentDot: s.killed ? C.rose : C.mint,
+      agentStatus: s.killed ? 'halted' : '6 agents idle · 2 running',
+
+      item, hasItem: !clear, queueClear: clear,
+      queueSub: clear ? 'Nothing waiting on you.' : remaining + ' waiting · oldest is 14 hours old · newest from the 06:00 run',
+      exitTransform: exit === 'approve' ? 'translateX(56px)' : exit === 'reject' ? 'translateX(-56px)' : 'none',
+      exitOpacity: exit ? 0 : 1,
+      reason: s.reason,
+      setReason: (e) => this.setState({ reason: e.target.value }),
+      rejectDisabled: !s.reason.trim(),
+      rejectBg: s.reason.trim() ? 'rgba(232,106,124,0.16)' : 'rgba(245,243,236,0.03)',
+      rejectBorder: s.reason.trim() ? 'rgba(232,106,124,0.45)' : 'rgba(255,255,255,0.08)',
+      rejectFg: s.reason.trim() ? C.rose : 'rgba(138,147,166,0.5)',
+      rejectCursor: s.reason.trim() ? 'pointer' : 'not-allowed',
+      footHint: s.reason.trim()
+        ? 'Rejecting drops the claim and teaches the scorer. Reason: ' + s.reason.trim()
+        : 'Rejection needs a one-word reason first — it goes back into the scorer.',
+      approve: () => this.decide('approve'),
+      reject: () => { if (s.reason.trim()) this.decide('reject'); },
+      refill: () => this.setState({ cleared: false, idx: 0, reason: '' }),
+
+      columns, boardCount: s.leads.length,
+
+      logSub: s.killed ? 'Halted. The last rows below are where each agent stopped.' : '2 runs executing now · 12 events today · $23.10 spent',
+      logRows: LOG.map((r) => ({
+        ...r,
+        dot: r.live && !s.killed ? C.amber : r.warn ? C.rose : C.mint,
+        dotAnim: r.live && !s.killed ? 'animation:pulse 1.6s ease-in-out infinite' : '',
+        rowBg: r.live ? 'background:rgba(159,239,196,0.05)' : ''
+      })),
+
+      buckets, perfPath, gridLines,
+      topRate: '27%', lift: '4.5×', sent: 234,
+      clients: CLIENTS.map((c) => ({
+        ...c,
+        pct: c.pct + '%',
+        bar: c.state === 'Churn risk' ? C.rose : c.pct > 90 ? C.amber : C.mint,
+        badgeBg: c.state === 'Churn risk' ? 'rgba(232,106,124,0.16)' : c.state === 'At ceiling' ? 'rgba(185,140,255,0.18)' : 'rgba(159,239,196,0.14)',
+        badgeFg: c.state === 'Churn risk' ? C.rose : c.state === 'At ceiling' ? C.amber : C.mint
+      })),
+      costRows: COSTS.map((c) => ({ ...c, pct: c.pct + '%' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

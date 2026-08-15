@@ -61,6 +61,21 @@ export interface Business {
   discovery_score: number | null;
 }
 
+export interface ScoreExplanation {
+  place_id: string;
+  name: string;
+  score: number | null;
+  factors: Array<{ factor: string; subscore: number; weight: number; contribution: number }>;
+  qualify_threshold: number;
+  reject_floor: number;
+  note?: string;
+}
+
+export interface CostReport {
+  total: number;
+  by_service: Array<{ service: string; spent: number; cap: number | null }>;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -75,7 +90,11 @@ export const api = {
   listApprovals: () => request<{ approvals: Approval[] }>('/api/approvals'),
 
   getApproval: (id: string) =>
-    request<{ approval: Approval; business: Business | null }>(`/api/approvals/${id}`),
+    request<{ approval: Approval; business: Business | null; score: ScoreExplanation | null }>(
+      `/api/approvals/${id}`,
+    ),
+
+  getCosts: () => request<CostReport>('/api/costs'),
 
   approve: (id: string, editedPayload?: AuditPayload) =>
     request(`/api/approvals/${id}/approve`, {

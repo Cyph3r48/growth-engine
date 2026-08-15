@@ -1,27 +1,28 @@
-/**
- * The approval queue. This is the throttle — the whole reason the dashboard exists.
- *
- * The screen is built around one job: decide whether this audit is something you'd
- * actually send to this business. So the evidence sits next to the claim, the copy is
- * editable in place, and rejecting always costs you one word of explanation.
- */
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Approval, type Business, type Scene } from './api';
+import { api, type Approval, type Business, type ScoreExplanation } from './api';
+import { Shell } from './Shell';
+import { Queue } from './Queue';
+import { c, font, displayTitle } from './theme';
 
-const SCENE_ORDER = ['hook', 'intro', 'finding', 'gap', 'revenue', 'close'] as const;
+type Item = { approval: Approval; business: Business | null; score: ScoreExplanation | null };
+
+/** Until costs have been measured over ~10 audits there is no real ceiling, so the
+ *  meter shows spend against a placeholder. Set the real cap in `budget_periods`. */
+const PLACEHOLDER_CEILING = 60;
 
 export default function App() {
   const [queue, setQueue] = useState<Approval[]>([]);
-  const [selected, setSelected] = useState<{ approval: Approval; business: Business | null } | null>(null);
+  const [current, setCurrent] = useState<Item | null>(null);
+  const [spend, setSpend] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async (keepId?: string) => {
+  const refresh = useCallback(async () => {
     try {
-      const { approvals } = await api.listApprovals();
+      const [{ approvals }, costs] = await Promise.all([api.listApprovals(), api.getCosts()]);
       setQueue(approvals);
-      const next = keepId ? approvals.find((a) => a.id === keepId) : approvals[0];
-      setSelected(next ? await api.getApproval(next.id) : null);
+      setSpend(costs.total);
+      setCurrent(approvals[0] ? await api.getApproval(approvals[0].id) : null);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -32,211 +33,78 @@ export default function App() {
 
   useEffect(() => void refresh(), [refresh]);
 
-  const select = async (id: string) => {
-    try {
-      setSelected(await api.getApproval(id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  if (loading) return <main className="empty">Loading…</main>;
-
   return (
-    <div className="layout">
-      <aside>
-        <header>
-          <h1>Approval queue</h1>
-          <span className="count">{queue.length}</span>
-        </header>
-
-        {queue.length === 0 ? (
-          <p className="empty-note">
-            Nothing waiting. Run <code>npm run discover hvac</code> then{' '}
-            <code>npm run audit -- --all</code>.
+    <Shell pending={queue.length} spend={spend} ceiling={PLACEHOLDER_CEILING}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          gap: 24,
+          marginBottom: 22,
+        }}
+      >
+        <div>
+          <h1 style={{ ...displayTitle, margin: 0, fontSize: 24 }}>Approval queue</h1>
+          <p style={{ margin: '6px 0 0', fontSize: 13, color: c.slate }}>
+            {loading
+              ? 'Loading…'
+              : queue.length === 0
+                ? 'Nothing waiting.'
+                : `${queue.length} item${queue.length === 1 ? '' : 's'} · nothing sends without you`}
           </p>
-        ) : (
-          <ul>
-            {queue.map((item) => (
-              <li key={item.id}>
-                <button
-                  className={selected?.approval.id === item.id ? 'active' : ''}
-                  onClick={() => select(item.id)}
-                >
-                  <strong>{(item.payload.props?.businessName as string) ?? item.place_id}</strong>
-                  <span className="meta">
-                    {item.kind} · {item.evidence.finding_type ?? '—'}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </aside>
+        </div>
 
-      <main>
-        {error && <div className="error">{error}</div>}
-        {selected ? (
-          <Review
-            key={selected.approval.id}
-            approval={selected.approval}
-            business={selected.business}
-            onDecided={() => refresh()}
-            onError={setError}
-          />
-        ) : (
-          !error && <p className="empty">Nothing to review.</p>
+        {queue.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, fontFamily: font.mono, fontSize: 11, color: c.mint }}>
+            <span style={chip}>A approve</span>
+          </div>
         )}
-      </main>
+      </div>
+
+      {error && (
+        <div
+          style={{
+            borderRadius: 12,
+            padding: '12px 16px',
+            marginBottom: 18,
+            background: 'rgba(232,106,124,.1)',
+            border: `1px solid rgba(232,106,124,.4)`,
+            color: '#F7C6CD',
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      {!loading && queue.length === 0 && !error && <QueueClear />}
+
+      {current && (
+        <Queue key={current.approval.id} item={current} onDecided={refresh} onError={setError} />
+      )}
+    </Shell>
+  );
+}
+
+/** The design calls the empty state the reward. It should read as one. */
+function QueueClear() {
+  return (
+    <div style={{ padding: '72px 0', textAlign: 'center' }}>
+      <p style={{ ...displayTitle, margin: 0, fontSize: 28, color: c.paper }}>Queue clear</p>
+      <p style={{ margin: '10px 0 0', fontSize: 13.5, color: c.slate, lineHeight: 1.6 }}>
+        Nothing is waiting on you.
+        <br />
+        Run <code style={{ fontFamily: font.mono, color: c.lilac }}>npm run discover hvac</code>, then{' '}
+        <code style={{ fontFamily: font.mono, color: c.lilac }}>npm run audit -- --all</code>.
+      </p>
     </div>
   );
 }
 
-function Review({
-  approval,
-  business,
-  onDecided,
-  onError,
-}: {
-  approval: Approval;
-  business: Business | null;
-  onDecided: () => void;
-  onError: (message: string) => void;
-}) {
-  const original = approval.edited_payload ?? approval.payload;
-  const [scenes, setScenes] = useState<Record<string, Scene>>(original.scenes ?? {});
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const edited = JSON.stringify(scenes) !== JSON.stringify(original.scenes ?? {});
-  const props = (original.props ?? {}) as Record<string, unknown>;
-  const evidence = approval.evidence;
-
-  const decide = async (action: 'approve' | 'reject') => {
-    setBusy(true);
-    try {
-      if (action === 'approve') {
-        await api.approve(approval.id, edited ? { ...original, scenes } : undefined);
-      } else {
-        await api.reject(approval.id, reason);
-      }
-      onDecided();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <article>
-      <header className="business">
-        <h2>{(props.businessName as string) ?? approval.place_id}</h2>
-        <p>
-          {business?.city ?? '—'} · {business?.rating ?? '—'}★ from {business?.review_count ?? '—'} reviews
-          {business?.discovery_score !== null && business?.discovery_score !== undefined
-            ? ` · score ${business.discovery_score}`
-            : ''}
-        </p>
-        <p className="owner">
-          {business?.owner_name
-            ? `Owner: ${business.owner_name} (${business.owner_name_confidence})`
-            : 'Owner unknown — the script opens without a name.'}
-        </p>
-      </header>
-
-      {original.warnings?.map((warning) => (
-        <div className="warn" key={warning}>
-          {warning}
-        </div>
-      ))}
-
-      <section className="evidence">
-        <h3>Evidence</h3>
-        <p className="finding-type">
-          {evidence.finding_type ?? 'no finding type'}
-          {evidence.after_hours ? ' · after-hours' : ''}
-          {evidence.generator ? ` · script from ${evidence.generator}` : ''}
-        </p>
-
-        <p className="note">
-          Reviews the finding is based on. These are internal — the script paraphrases
-          them and must never quote them.
-        </p>
-        <ul className="reviews">
-          {(evidence.matched_reviews ?? []).map((review) => (
-            <li key={review.index}>
-              <span className="stars">{review.rating ?? '—'}★</span>
-              <span className="date">{review.publishTime?.slice(0, 10) ?? 'undated'}</span>
-              <span className="text">{review.text}</span>
-              <span className="matched">matched: {review.matchedPhrases.join(', ')}</span>
-            </li>
-          ))}
-        </ul>
-
-        {evidence.revenue_method && (
-          <>
-            <h4>How the range was calculated</h4>
-            <p className="model">{evidence.revenue_method.model}</p>
-            <ul className="inputs">
-              {Object.entries(evidence.revenue_method.inputs ?? {}).map(([key, value]) => (
-                <li key={key}>
-                  <span>{key.replace(/_/g, ' ')}</span>
-                  <strong>{String(value)}</strong>
-                </li>
-              ))}
-            </ul>
-            <p className="sources">{String(evidence.revenue_method.sources ?? '')}</p>
-          </>
-        )}
-      </section>
-
-      <section className="script">
-        <h3>Script {edited && <span className="edited">edited</span>}</h3>
-        {SCENE_ORDER.filter((key) => scenes[key]).map((key) => (
-          <div className="scene" key={key}>
-            <label>
-              <span className="scene-name">{key}</span>
-              <input
-                value={scenes[key]!.onScreen}
-                onChange={(e) =>
-                  setScenes({ ...scenes, [key]: { ...scenes[key]!, onScreen: e.target.value } })
-                }
-                aria-label={`${key} on-screen text`}
-              />
-            </label>
-            <textarea
-              value={scenes[key]!.voiceover}
-              rows={3}
-              onChange={(e) =>
-                setScenes({ ...scenes, [key]: { ...scenes[key]!, voiceover: e.target.value } })
-              }
-              aria-label={`${key} voiceover`}
-            />
-          </div>
-        ))}
-      </section>
-
-      <footer className="decide">
-        <button className="approve" disabled={busy} onClick={() => decide('approve')}>
-          {edited ? 'Approve with edits' : 'Approve'}
-        </button>
-
-        <div className="reject">
-          <input
-            placeholder="reason (one word is enough)"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            aria-label="rejection reason"
-          />
-          <button disabled={busy || !reason.trim()} onClick={() => decide('reject')}>
-            Reject
-          </button>
-        </div>
-      </footer>
-      <p className="hint">
-        Approving moves this business to <code>audited</code>. Nothing is sent — sending
-        arrives with WP-9.
-      </p>
-    </article>
-  );
-}
+const chip: React.CSSProperties = {
+  padding: '5px 9px',
+  borderRadius: 7,
+  background: 'rgba(255,255,255,.05)',
+  border: '1px solid rgba(255,255,255,.07)',
+};

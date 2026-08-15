@@ -56,9 +56,15 @@ app.get('/api/approvals/:id', async (request, reply) => {
   if (!approval) return reply.code(404).send({ error: 'not found' });
 
   // The queue shows the item beside the business it's about — reviewing an audit
-  // without the record in front of you is how a wrong claim gets approved.
-  const business = approval.place_id ? await getBusiness(WORKSPACE, approval.place_id) : undefined;
-  return { approval, business: business?.business ?? null };
+  // without the record in front of you is how a wrong claim gets approved. The score
+  // breakdown rides along because the arc in the header encodes it.
+  if (!approval.place_id) return { approval, business: null, score: null };
+
+  const [detail, score] = await Promise.all([
+    getBusiness(WORKSPACE, approval.place_id),
+    explainScore(WORKSPACE, approval.place_id),
+  ]);
+  return { approval, business: detail?.business ?? null, score: score ?? null };
 });
 
 app.post('/api/approvals/:id/approve', async (request, reply) => {
