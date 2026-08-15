@@ -15,6 +15,9 @@
     "audit": "npm run audit -w @growth-engine/core --",
     "verify-vertical": "npm run verify-vertical -w @growth-engine/core --",
     "pipeline": "npm run pipeline -w @growth-engine/core --",
+    "api": "npm run start -w @growth-engine/api",
+    "dashboard": "npm run dev -w @growth-engine/dashboard",
+    "build": "npm run build -w @growth-engine/dashboard",
     "test": "npm run test -w @growth-engine/core",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },

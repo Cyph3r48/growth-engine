@@ -76,3 +76,6 @@ Thumbs.db
 # Auto memory and local overrides are not.
 CLAUDE.local.md
 .claude/settings.local.json
+
+# --- dashboard build output --------------------------------------------------
+packages/dashboard/dist/

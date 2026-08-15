@@ -721,6 +721,88 @@ async function main(): Promise<void> {
     await rejects(() => services.buildAudit(ws, 'fixture:hvac-008'), SuppressedError);
   });
 
+  console.log('\napproval decides the lifecycle');
+
+  await t('approving an audit is what moves the business to audited', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const audit = await services.buildAudit(ws, 'fixture:hvac-008');
+
+    const before = await services.getBusiness(ws, 'fixture:hvac-008');
+    assert.equal(before?.business.stage, 'qualified');
+
+    const decision = await services.approveItem(ws, audit.approvalId!, { by: 'human' });
+    assert.deepEqual(decision.transition, { from: 'qualified', to: 'audited' });
+
+    const after = await services.getBusiness(ws, 'fixture:hvac-008');
+    assert.equal(after?.business.stage, 'audited');
+
+    const row = await withWorkspace(ws, () =>
+      queryOne<{ status: string }>(`SELECT status FROM audits WHERE id = $1`, [audit.auditId]),
+    );
+    assert.equal(row?.status, 'approved');
+  });
+
+  await t('rejecting leaves the business where it was, so the audit can be rebuilt', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const audit = await services.buildAudit(ws, 'fixture:hvac-008');
+
+    const decision = await services.rejectItem(ws, audit.approvalId!, {
+      by: 'human',
+      reason: 'inaccurate',
+    });
+    assert.equal(decision.transition, null);
+
+    const after = await services.getBusiness(ws, 'fixture:hvac-008');
+    assert.equal(after?.business.stage, 'qualified');
+
+    const row = await withWorkspace(ws, () =>
+      queryOne<{ status: string }>(`SELECT status FROM audits WHERE id = $1`, [audit.auditId]),
+    );
+    assert.equal(row?.status, 'rejected');
+  });
+
+  await t('an edited script is what gets stored, not the agent draft', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const audit = await services.buildAudit(ws, 'fixture:hvac-008');
+
+    const original = await services.getApproval(ws, audit.approvalId!);
+    const scenes = (original!.payload as any).scenes;
+    scenes.hook.voiceover = 'A human rewrote this opening.';
+
+    await services.approveItem(ws, audit.approvalId!, {
+      by: 'human',
+      editedPayload: { ...(original!.payload as any), scenes },
+    });
+
+    const decided = await services.getApproval(ws, audit.approvalId!);
+    assert.equal(
+      (decided!.edited_payload as any).scenes.hook.voiceover,
+      'A human rewrote this opening.',
+    );
+    assert.notEqual(
+      (decided!.payload as any).scenes.hook.voiceover,
+      'A human rewrote this opening.',
+      'the original draft is kept alongside the edit',
+    );
+  });
+
+  await t('a decided item cannot be decided again', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const audit = await services.buildAudit(ws, 'fixture:hvac-008');
+
+    await services.approveItem(ws, audit.approvalId!, { by: 'human' });
+    await rejects(() => services.approveItem(ws, audit.approvalId!, { by: 'human' }));
+    await rejects(() => services.rejectItem(ws, audit.approvalId!, { by: 'human', reason: 'no' }));
+  });
+
   console.log('\nservices layer');
 
   await t('getPipeline returns cards and filters by vertical', async () => {

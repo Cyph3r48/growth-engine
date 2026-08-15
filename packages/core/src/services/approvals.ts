@@ -1,5 +1,6 @@
-import { withWorkspace } from '../db.js';
+import { query, withWorkspace, withTx } from '../db.js';
 import * as core from '../approvals.js';
+import { transitionStage } from '../lifecycle.js';
 import type { Approval, ApprovalKind } from '../schema.js';
 
 /**
@@ -16,19 +17,84 @@ export function getApproval(workspace: string, id: string): Promise<Approval | u
   return withWorkspace(workspace, () => core.getApproval(id));
 }
 
-export function approveItem(
+export interface DecisionResult {
+  id: string;
+  status: 'approved' | 'rejected';
+  /** The stage move the decision caused, when it caused one. */
+  transition: { from: string; to: string } | null;
+}
+
+/**
+ * Approve, optionally with edits. `editedPayload` is what actually gets used downstream —
+ * editing copy before approving is the most-used control in the queue, not an afterthought.
+ *
+ * Approving an audit is what moves a business to `audited`: BUILD_SPEC §3.2 defines that
+ * transition as "audit and video complete **and approved**", so the agent that wrote the
+ * draft deliberately left the stage alone.
+ */
+export async function approveItem(
   workspace: string,
   id: string,
   opts: { by: string; editedPayload?: Record<string, unknown> },
-): Promise<void> {
-  return withWorkspace(workspace, () => core.approveItem(id, opts));
+): Promise<DecisionResult> {
+  return withWorkspace(workspace, async () => {
+    const approval = await core.getApproval(id);
+    if (!approval) throw new Error(`No such approval: ${id}`);
+
+    return withTx(async () => {
+      await core.approveItem(id, opts);
+
+      let transition: DecisionResult['transition'] = null;
+
+      if (approval.kind === 'audit' && approval.place_id) {
+        await query(`UPDATE audits SET status = 'approved' WHERE id = $1`, [auditIdOf(approval, opts)]);
+        transition = await transitionStage(approval.place_id, 'audited', {
+          actor: opts.by,
+          reason: 'audit approved',
+        });
+      }
+
+      return { id, status: 'approved' as const, transition };
+    });
+  });
 }
 
-/** The reason is mandatory. It's free to collect now and it's the only signal later. */
-export function rejectItem(
+/**
+ * Reject. The reason is mandatory — free to collect now, and the only training signal
+ * the planner will ever have for what a bad output looks like.
+ *
+ * A rejected audit does not move the business anywhere. It stays `qualified` so the
+ * audit can be rebuilt after the underlying problem is fixed.
+ */
+export async function rejectItem(
   workspace: string,
   id: string,
   opts: { by: string; reason: string },
-): Promise<void> {
-  return withWorkspace(workspace, () => core.rejectItem(id, opts));
+): Promise<DecisionResult> {
+  return withWorkspace(workspace, async () => {
+    const approval = await core.getApproval(id);
+    if (!approval) throw new Error(`No such approval: ${id}`);
+
+    return withTx(async () => {
+      await core.rejectItem(id, opts);
+
+      if (approval.kind === 'audit') {
+        await query(`UPDATE audits SET status = 'rejected' WHERE id = $1`, [
+          auditIdOf(approval, {}),
+        ]);
+      }
+
+      return { id, status: 'rejected' as const, transition: null };
+    });
+  });
+}
+
+/** The audit row an approval refers to, from whichever payload is current. */
+function auditIdOf(
+  approval: Approval,
+  opts: { editedPayload?: Record<string, unknown> },
+): string | null {
+  const payload = opts.editedPayload ?? approval.edited_payload ?? approval.payload;
+  const id = (payload as { auditId?: unknown }).auditId;
+  return typeof id === 'string' ? id : null;
 }
