@@ -17,7 +17,8 @@
     "test": "FIXTURE_MODE=1 tsx test/guardrails.ts",
     "typecheck": "tsc --noEmit",
     "import-leads": "tsx scripts/import-leads.ts",
-    "tune-vertical": "tsx scripts/tune-vertical.ts"
+    "tune-vertical": "tsx scripts/tune-vertical.ts",
+    "set-budget": "tsx scripts/set-budget.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

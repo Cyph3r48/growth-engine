@@ -106,10 +106,11 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
 
       if (script.generator === 'offline-template') {
         warnings.push(
-          anthropicConfigured()
-            ? 'Script came from the offline template.'
+          script.fallbackReason
+            ? `Claude was unavailable, so this came from the offline template — edit it before approving. The API said: ${script.fallbackReason}`
             : 'ANTHROPIC_API_KEY is not set — script came from the offline template. It is a draft to edit in the queue, not finished copy.',
         );
+        ctx.note('script_fallback', script.fallbackReason ?? 'no_api_key');
       }
 
       // The rule that would embarrass us in front of a prospect, checked rather than trusted.

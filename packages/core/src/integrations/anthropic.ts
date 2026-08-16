@@ -54,6 +54,8 @@ export interface ScriptOutput {
   generator: 'claude' | 'offline-template';
   costUsd: number;
   tokens: number;
+  /** Set when Claude was configured but unusable — carries the API's own message. */
+  fallbackReason?: string;
 }
 
 const SYSTEM = `You write short audit videos that a local-business owner will watch once, on a phone, without being sold to.
@@ -112,6 +114,24 @@ export function anthropicConfigured(): boolean {
 export async function generateScript(input: ScriptInput): Promise<ScriptOutput> {
   if (!anthropicConfigured()) return offlineScript(input);
 
+  try {
+    return await generateWithClaude(input);
+  } catch (err) {
+    // A refusal is a judgement about this specific script and has to surface — falling
+    // back would quietly send copy Claude declined to write.
+    if (err instanceof Error && /declined to write/.test(err.message)) throw err;
+
+    // Everything else — no credit, rate limit, overload, network — is about the account
+    // or the service, not this audit. Degrade to the template with the real reason
+    // attached: a reviewable draft beats an empty queue, as long as nobody can mistake
+    // it for finished copy.
+    const reason = err instanceof Error ? err.message.split('\n')[0] : String(err);
+    const fallback = offlineScript(input);
+    return { ...fallback, fallbackReason: reason };
+  }
+}
+
+async function generateWithClaude(input: ScriptInput): Promise<ScriptOutput> {
   const client = new Anthropic();
 
   const response = await client.messages.create({
