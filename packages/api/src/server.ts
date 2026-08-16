@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs';
 import {
   listApprovals, getApproval, approveItem, rejectItem,
   getPipeline, getBusiness, explainScore, getCosts, moveStage, shutdown,
+  listSettings, setSetting, clearSetting, settingsSecretConfigured,
 } from '@growth-engine/core/services';
 import { STAGES, type ApprovalKind, type Stage } from '@growth-engine/core';
 
@@ -130,6 +131,33 @@ app.post('/api/business/:placeId/stage', async (request, reply) => {
       by: by ?? 'human',
       ...(reason ? { reason } : {}),
     });
+  } catch (err) {
+    return reply.code(400).send({ error: message(err) });
+  }
+});
+
+// --- settings ---------------------------------------------------------------------
+//
+// Values are write-only from here. A stored secret is never returned — the list carries
+// its source and a masked tail, nothing more.
+
+app.get('/api/settings', async () => ({
+  settings: await listSettings(WORKSPACE),
+  // Without this, secrets can't be stored at all and the screen has to say so.
+  encryptionReady: settingsSecretConfigured(),
+}));
+
+app.post('/api/settings', async (request, reply) => {
+  const { key, value } = request.body as { key?: string; value?: string };
+  if (!key) return reply.code(400).send({ error: 'key is required' });
+
+  try {
+    if (value === undefined || value.trim() === '') {
+      await clearSetting(WORKSPACE, key);
+    } else {
+      await setSetting(WORKSPACE, key, value);
+    }
+    return { settings: await listSettings(WORKSPACE), encryptionReady: settingsSecretConfigured() };
   } catch (err) {
     return reply.code(400).send({ error: message(err) });
   }

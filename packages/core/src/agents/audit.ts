@@ -22,7 +22,7 @@ import { getVertical, BenchmarksUnverifiedError } from '../verticals.js';
 import { createApproval } from '../approvals.js';
 import { detectFinding, containsQuotedReview, type ReviewSample } from '../lib/findings.js';
 import { estimateRevenueRange } from '../lib/revenue.js';
-import { generateScript, anthropicConfigured } from '../integrations/anthropic.js';
+import { generateScript } from '../integrations/anthropic.js';
 import { getPlaceDetails } from '../integrations/places.js';
 import type { Business } from '../schema.js';
 

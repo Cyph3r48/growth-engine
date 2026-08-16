@@ -16,18 +16,24 @@ const NAV = [
   { id: 'board', label: 'Pipeline', built: false },
   { id: 'log', label: 'Agent activity', built: false },
   { id: 'perf', label: 'Performance', built: false },
-  { id: 'cost', label: 'Cost', built: false },
+  { id: 'settings', label: 'Settings', built: true },
 ] as const;
+
+export type View = (typeof NAV)[number]['id'];
 
 export function Shell({
   pending,
   spend,
   ceiling,
+  view = 'queue',
+  onNavigate,
   children,
 }: {
   pending: number;
   spend: number;
   ceiling: number;
+  view?: View;
+  onNavigate?: (view: View) => void;
   children: ReactNode;
 }) {
   const [railOpen, setRailOpen] = useState(false);
@@ -78,6 +84,7 @@ export function Shell({
             <button
               key={item.id}
               disabled={!item.built}
+              onClick={() => item.built && onNavigate?.(item.id)}
               title={item.built ? item.label : `${item.label} — not built yet`}
               style={{
                 display: 'flex',
@@ -88,9 +95,10 @@ export function Shell({
                 fontSize: 13.5,
                 textAlign: 'left',
                 transition: 'background 140ms',
-                background: item.built ? 'rgba(255,255,255,.06)' : 'transparent',
+                background: view === item.id ? 'rgba(255,255,255,.09)' : 'transparent',
+                boxShadow: view === item.id ? `inset 2px 0 0 ${c.lilac}` : 'none',
                 color: item.built ? c.paper : 'rgba(138,147,166,.5)',
-                cursor: item.built ? 'default' : 'not-allowed',
+                cursor: item.built ? 'pointer' : 'not-allowed',
               }}
             >
               <NavIcon id={item.id} />
@@ -278,6 +286,13 @@ function NavIcon({ id }: { id: string }) {
       return (
         <svg {...common}>
           <path d="M3 13l4-4 3 2 5-6" {...stroke} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'settings':
+      return (
+        <svg {...common}>
+          <circle cx="9" cy="9" r="2.6" {...stroke} />
+          <path d="M9 2.5v1.8M9 13.7v1.8M15.5 9h-1.8M4.3 9H2.5M13.6 4.4l-1.3 1.3M5.7 12.3l-1.3 1.3M13.6 13.6l-1.3-1.3M5.7 5.7L4.4 4.4" {...stroke} strokeLinecap="round" />
         </svg>
       );
     default:

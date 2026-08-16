@@ -30,6 +30,9 @@ import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/pla
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
 import { BenchmarksUnverifiedError, getVertical, upsertVerticalOverride } from '../src/verticals.js';
+import {
+  getSetting, setSetting, clearSetting, listSettings, SettingsSecretMissing,
+} from '../src/settings.js';
 
 /** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
 const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
@@ -923,6 +926,120 @@ async function main(): Promise<void> {
     const pause = await rejects(() => services.pauseAgents(slug, true), services.NotImplementedError);
     assert.match(pause.message, /WP-7/);
   });
+
+  console.log('\nsettings');
+
+  // The settings tests exercise the database path, and env deliberately outranks it.
+  // A real key left in the environment would both break the assertions and — when one
+  // fails — print the operator's live credential into the test output. Clear them for
+  // the whole section and restore afterwards.
+  const realEnv: Record<string, string | undefined> = {};
+  for (const k of ['ANTHROPIC_API_KEY', 'GOOGLE_PLACES_API_KEY', 'ELEVENLABS_API_KEY',
+                   'ANTHROPIC_MODEL', 'ELEVENLABS_VOICE_ID', 'SETTINGS_SECRET']) {
+    realEnv[k] = process.env[k];
+    delete process.env[k];
+  }
+
+  await t('a stored secret round-trips but is never readable from the list', async () => {
+    process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    const ws = await makeWorkspace();
+
+    await withWorkspace(ws, async () => {
+      await setSetting('ANTHROPIC_API_KEY', 'sk-ant-test-abcdefgh1234');
+      // assert.ok, not assert.equal: a failed equality check prints both values, which
+      // is exactly how a live credential ends up in a log.
+      assert.ok(
+        (await getSetting('ANTHROPIC_API_KEY')) === 'sk-ant-test-abcdefgh1234',
+        'the stored secret round-trips',
+      );
+
+      const listed = (await listSettings()).find((s) => s.key === 'ANTHROPIC_API_KEY')!;
+      assert.equal(listed.source, 'database');
+      assert.equal(listed.preview, '••••1234', 'only a four-character tail escapes');
+      assert.ok(!JSON.stringify(listed).includes('abcdefgh'), 'the key itself never appears');
+    });
+  });
+
+  await t('the stored value is encrypted on disk, not just hidden', async () => {
+    process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, () => setSetting('ANTHROPIC_API_KEY', 'sk-ant-plaintext-canary'));
+
+    const row = await pool.query<{ value: string | null; value_encrypted: string | null }>(
+      `SELECT value, value_encrypted FROM settings
+        WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1) AND key = 'ANTHROPIC_API_KEY'`,
+      [ws],
+    );
+    assert.equal(row.rows[0]?.value, null, 'secrets never land in the plaintext column');
+    assert.ok(!row.rows[0]?.value_encrypted?.includes('canary'), 'and the ciphertext is ciphertext');
+  });
+
+  await t('the environment wins over anything stored', async () => {
+    process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, () => setSetting('ANTHROPIC_API_KEY', 'from-the-database'));
+
+    process.env.ANTHROPIC_API_KEY = 'from-the-environment';
+    try {
+      await withWorkspace(ws, async () => {
+        assert.ok(
+          (await getSetting('ANTHROPIC_API_KEY')) === 'from-the-environment',
+          'env outranks the database',
+        );
+        const listed = (await listSettings()).find((s) => s.key === 'ANTHROPIC_API_KEY')!;
+        assert.equal(listed.source, 'env', 'the screen shows it cannot be changed there');
+      });
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+  });
+
+  await t('a secret cannot be stored without SETTINGS_SECRET', async () => {
+    const ws = await makeWorkspace();
+    delete process.env.SETTINGS_SECRET;
+    try {
+      await rejects(
+        () => withWorkspace(ws, () => setSetting('ANTHROPIC_API_KEY', 'nope')),
+        SettingsSecretMissing,
+      );
+      // Non-secret settings still work — a model name is not a credential.
+      await withWorkspace(ws, () => setSetting('ANTHROPIC_MODEL', 'claude-sonnet-5'));
+      assert.equal(
+        await withWorkspace(ws, () => getSetting('ANTHROPIC_MODEL')),
+        'claude-sonnet-5',
+      );
+    } finally {
+      process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    }
+  });
+
+  await t('a rotated SETTINGS_SECRET reads as unset, not as a crash', async () => {
+    process.env.SETTINGS_SECRET = 'the-original-secret';
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, () => setSetting('ANTHROPIC_API_KEY', 'sk-ant-written-under-old'));
+
+    process.env.SETTINGS_SECRET = 'a-different-secret-entirely';
+    await withWorkspace(ws, async () => {
+      assert.equal(await getSetting('ANTHROPIC_API_KEY'), undefined);
+      const listed = (await listSettings()).find((s) => s.key === 'ANTHROPIC_API_KEY')!;
+      assert.equal(listed.source, 'unset', 'the screen asks for it again rather than failing');
+    });
+  });
+
+  await t('clearing a setting removes it', async () => {
+    process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    const ws = await makeWorkspace();
+    await withWorkspace(ws, async () => {
+      await setSetting('ELEVENLABS_VOICE_ID', 'some-voice');
+      await clearSetting('ELEVENLABS_VOICE_ID');
+      assert.equal(await getSetting('ELEVENLABS_VOICE_ID'), undefined);
+    });
+  });
+
+  for (const [k, v] of Object.entries(realEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
 
   console.log('\nper-market tuning');
 

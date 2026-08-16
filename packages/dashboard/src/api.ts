@@ -76,6 +76,15 @@ export interface CostReport {
   by_service: Array<{ service: string; spent: number; cap: number | null }>;
 }
 
+export interface SettingStatus {
+  key: string;
+  label: string;
+  secret: boolean;
+  source: 'env' | 'database' | 'unset';
+  preview: string | null;
+  updatedAt: string | null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -95,6 +104,15 @@ export const api = {
     ),
 
   getCosts: () => request<CostReport>('/api/costs'),
+
+  getSettings: () =>
+    request<{ settings: SettingStatus[]; encryptionReady: boolean }>('/api/settings'),
+
+  setSetting: (key: string, value: string) =>
+    request<{ settings: SettingStatus[]; encryptionReady: boolean }>('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({ key, value }),
+    }),
 
   approve: (id: string, editedPayload?: AuditPayload) =>
     request(`/api/approvals/${id}/approve`, {

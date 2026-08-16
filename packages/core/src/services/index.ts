@@ -34,6 +34,16 @@ export {
 export { getCosts, type CostReport, type ServiceSpend } from './costs.js';
 
 export {
+  listSettings,
+  setSetting,
+  clearSetting,
+  settingsSecretConfigured,
+  SettingsSecretMissing,
+  type SettingStatus,
+  type SettingKey,
+} from './settings.js';
+
+export {
   runDiscovery,
   buildAudit,
   queueOutreach,

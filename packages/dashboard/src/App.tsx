@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Approval, type Business, type ScoreExplanation } from './api';
-import { Shell } from './Shell';
+import { Shell, type View } from './Shell';
 import { Queue } from './Queue';
+import { Settings } from './Settings';
 import { c, font, displayTitle } from './theme';
 
 type Item = { approval: Approval; business: Business | null; score: ScoreExplanation | null };
@@ -16,6 +17,12 @@ export default function App() {
   const [spend, setSpend] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // ?view=settings deep-links the screen. One operator, no router — a query param is
+  // the whole requirement.
+  const [view, setView] = useState<View>(() => {
+    const requested = new URLSearchParams(window.location.search).get('view');
+    return requested === 'settings' ? 'settings' : 'queue';
+  });
 
   const refresh = useCallback(async () => {
     try {
@@ -34,7 +41,23 @@ export default function App() {
   useEffect(() => void refresh(), [refresh]);
 
   return (
-    <Shell pending={queue.length} spend={spend} ceiling={PLACEHOLDER_CEILING}>
+    <Shell
+      pending={queue.length}
+      spend={spend}
+      ceiling={PLACEHOLDER_CEILING}
+      view={view}
+      onNavigate={(next) => {
+        setView(next);
+        const url = new URL(window.location.href);
+        if (next === 'queue') url.searchParams.delete('view');
+        else url.searchParams.set('view', next);
+        window.history.replaceState({}, '', url);
+      }}
+    >
+      {view === 'settings' ? (
+        <Settings />
+      ) : (
+      <>
       <div
         style={{
           display: 'flex',
@@ -82,6 +105,8 @@ export default function App() {
 
       {current && (
         <Queue key={current.approval.id} item={current} onDecided={refresh} onError={setError} />
+      )}
+      </>
       )}
     </Shell>
   );

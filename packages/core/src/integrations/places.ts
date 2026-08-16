@@ -12,6 +12,7 @@
 
 import { config } from '../config.js';
 import { loadFixtures, loadFixtureFile } from '../fixtures.js';
+import { getSetting } from '../settings.js';
 
 const API = 'https://places.googleapis.com/v1';
 
@@ -93,12 +94,13 @@ export interface SearchInput {
   maxResults?: number;
 }
 
-function apiKey(): string {
-  const key = process.env.GOOGLE_PLACES_API_KEY;
+async function apiKey(): Promise<string> {
+  // env first, then the settings table — see src/settings.ts.
+  const key = await getSetting('GOOGLE_PLACES_API_KEY');
   if (!key) {
     throw new Error(
-      'GOOGLE_PLACES_API_KEY is not set. Set it, or run with FIXTURE_MODE=1 to work ' +
-        'against data/fixtures*.json without spending anything.',
+      'No Google Places API key. Add one in Settings, put GOOGLE_PLACES_API_KEY in .env, ' +
+        'or run with FIXTURE_MODE=1 to work against data/fixtures*.json without spending.',
     );
   }
   return key;
@@ -130,7 +132,7 @@ export async function searchPlaces(input: SearchInput): Promise<PlaceResult[]> {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'X-Goog-Api-Key': apiKey(),
+      'X-Goog-Api-Key': await apiKey(),
       'X-Goog-FieldMask': SEARCH_MASK,
     },
     body: JSON.stringify(body),
@@ -154,7 +156,7 @@ export async function getPlaceDetails(placeId: string): Promise<PlaceResult> {
   }
 
   const response = await fetch(`${API}/places/${encodeURIComponent(placeId)}`, {
-    headers: { 'X-Goog-Api-Key': apiKey(), 'X-Goog-FieldMask': DETAILS_MASK },
+    headers: { 'X-Goog-Api-Key': await apiKey(), 'X-Goog-FieldMask': DETAILS_MASK },
     signal: AbortSignal.timeout(15_000),
   });
 

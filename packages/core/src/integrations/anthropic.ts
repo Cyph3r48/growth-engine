@@ -13,9 +13,11 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config.js';
+import { getSetting } from '../settings.js';
 import type { FindingType } from '../lib/findings.js';
 
-const MODEL = 'claude-opus-5';
+/** Default when Settings doesn't name one. */
+const DEFAULT_MODEL = 'claude-opus-5';
 
 /** claude-opus-5: $5 / $25 per million. Cache reads ~0.1x, writes ~1.25x. */
 const PRICE_PER_TOKEN = {
@@ -107,12 +109,13 @@ const SCHEMA = {
   additionalProperties: false,
 } as const;
 
-export function anthropicConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY) && !config.fixtureMode;
+export async function anthropicConfigured(): Promise<boolean> {
+  if (config.fixtureMode) return false;
+  return Boolean(await getSetting('ANTHROPIC_API_KEY'));
 }
 
 export async function generateScript(input: ScriptInput): Promise<ScriptOutput> {
-  if (!anthropicConfigured()) return offlineScript(input);
+  if (!(await anthropicConfigured())) return offlineScript(input);
 
   try {
     return await generateWithClaude(input);
@@ -132,10 +135,21 @@ export async function generateScript(input: ScriptInput): Promise<ScriptOutput> 
 }
 
 async function generateWithClaude(input: ScriptInput): Promise<ScriptOutput> {
-  const client = new Anthropic();
+  const provider = (await getSetting('LLM_PROVIDER')) ?? 'anthropic';
+  if (provider !== 'anthropic') {
+    throw new Error(
+      `Provider "${provider}" is configured but only "anthropic" is implemented. ` +
+        `The audit's whole contract — structured scene output, the paraphrase rule, the ` +
+        `refusal handling — is written against the Claude API.`,
+    );
+  }
+
+  const apiKey = await getSetting('ANTHROPIC_API_KEY');
+  const model = (await getSetting('ANTHROPIC_MODEL')) ?? DEFAULT_MODEL;
+  const client = new Anthropic({ apiKey: apiKey! });
 
   const response = await client.messages.create({
-    model: MODEL,
+    model,
     max_tokens: 4000,
     system: SYSTEM,
     output_config: {
