@@ -33,6 +33,10 @@ import { BenchmarksUnverifiedError, getVertical, upsertVerticalOverride } from '
 import {
   getSetting, setSetting, clearSetting, listSettings, SettingsSecretMissing,
 } from '../src/settings.js';
+import {
+  enqueue, claim, complete, fail, heartbeat, reapStale, getJob, listJobs, setPaused, isPaused,
+} from '../src/jobs.js';
+import { renderVideo, RENDER_CAPABILITY } from '../src/agents/video.js';
 
 /** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
 const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
@@ -922,9 +926,17 @@ async function main(): Promise<void> {
       services.NotImplementedError,
     );
     assert.match(outreach.message, /WP-9/);
+  });
 
-    const pause = await rejects(() => services.pauseAgents(slug, true), services.NotImplementedError);
-    assert.match(pause.message, /WP-7/);
+  await t('the kill switch round-trips through services', async () => {
+    // This used to assert NotImplementedError. It is built now — and the switch being
+    // real is exactly why it must be put back: leaving a test workspace paused starves
+    // every claim after it, which is what a paused production workspace would do too.
+    await services.pauseAgents(slug, true);
+    assert.equal(await services.agentsPaused(slug), true);
+
+    await services.pauseAgents(slug, false);
+    assert.equal(await services.agentsPaused(slug), false);
   });
 
   console.log('\nsettings');
@@ -1093,6 +1105,194 @@ async function main(): Promise<void> {
     // The guard is at load, where a bad row can still be caught before it silently
     // rescales every score in that market.
     await rejects(() => services.runDiscovery(ws, { vertical: 'hvac' }), Error);
+  });
+
+  console.log('\njob queue');
+
+  /**
+   * Each queue test gets its own workspace. claim() is FIFO by design, so a job one test
+   * leaves queued is the job the next test claims — which looks exactly like the claim
+   * being broken. Isolating them keeps the failure message honest.
+   */
+  async function jobTest(name: string, fn: (ws: string) => Promise<void>): Promise<void> {
+    const ws = await makeWorkspace();
+    await t(name, () => withWorkspace(ws, () => fn(ws)));
+  }
+
+  await jobTest('a claimed job is claimed exactly once', async (ws) => {
+    const id = `place-job-${randomUUID().slice(0, 6)}`;
+    await makeBusiness(id, { slug: ws });
+    const jobId = await enqueue({ kind: 'render_video', placeId: id, payload: { n: 1 } });
+
+    const first = await claim('worker-a');
+    assert.equal(first?.id, jobId);
+    assert.equal(first?.status, 'running');
+    assert.equal(first?.attempts, 1);
+    assert.equal(first?.claimed_by, 'worker-a');
+
+    // SKIP LOCKED plus the status change: the second worker sees nothing rather than
+    // blocking on the row or being handed the same render twice.
+    assert.equal(await claim('worker-b'), undefined);
+
+    await complete(jobId, { ok: true });
+    assert.equal((await getJob(jobId))?.status, 'done');
+  });
+
+  await jobTest('a worker only claims work it advertises a capability for', async (ws) => {
+    const id = `place-cap-${randomUUID().slice(0, 6)}`;
+    await makeBusiness(id, { slug: ws });
+    const jobId = await enqueue({ kind: 'render_video', placeId: id, requires: RENDER_CAPABILITY });
+
+    // VPS1's worker: Postgres and the API live there, a 1080p render must not.
+    assert.equal(await claim('vps1-worker'), undefined);
+
+    const render = await claim('render-box', [RENDER_CAPABILITY]);
+    assert.equal(render?.id, jobId);
+    await complete(jobId);
+  });
+
+  await jobTest('a failure retries behind a backoff, then gives up', async (ws) => {
+    const id = `place-fail-${randomUUID().slice(0, 6)}`;
+    await makeBusiness(id, { slug: ws });
+    const jobId = await enqueue({ kind: 'render_video', placeId: id, maxAttempts: 2 });
+
+    await claim('worker-a');
+    const firstFailure = await fail(jobId, 'chromium ran out of memory');
+    assert.equal(firstFailure.willRetry, true);
+    assert.equal((await getJob(jobId))?.status, 'queued');
+
+    // The backoff is real: the retry is not immediately claimable.
+    assert.equal(await claim('worker-a'), undefined);
+
+    await query(`UPDATE jobs SET run_after = now() WHERE id = $1`, [jobId]);
+    assert.equal((await claim('worker-a'))?.attempts, 2);
+
+    const lastFailure = await fail(jobId, 'chromium ran out of memory');
+    assert.equal(lastFailure.willRetry, false);
+    const dead = await getJob(jobId);
+    assert.equal(dead?.status, 'failed');
+    assert.match(dead?.last_error ?? '', /out of memory/);
+  });
+
+  await jobTest('a job with no error cannot be marked failed', async (ws) => {
+    const id = `place-noerr-${randomUUID().slice(0, 6)}`;
+    await makeBusiness(id, { slug: ws });
+    const jobId = await enqueue({ kind: 'render_video', placeId: id });
+    // The CHECK constraint, not the code path — a failed job carrying no reason is
+    // indistinguishable from one that silently vanished.
+    await rejects(() =>
+      query(`UPDATE jobs SET status = 'failed', last_error = NULL WHERE id = $1`, [jobId]),
+    );
+  });
+
+  await jobTest('a worker that stops heartbeating has its job requeued', async (ws) => {
+    const id = `place-stale-${randomUUID().slice(0, 6)}`;
+    await makeBusiness(id, { slug: ws });
+    const jobId = await enqueue({ kind: 'render_video', placeId: id });
+
+    await claim('worker-that-dies');
+    await heartbeat(jobId);
+    assert.equal(await reapStale(), 0, 'a live worker is not reaped');
+
+    await query(`UPDATE jobs SET heartbeat_at = now() - interval '1 hour' WHERE id = $1`, [jobId]);
+    assert.equal(await reapStale(), 1);
+
+    const requeued = await getJob(jobId);
+    assert.equal(requeued?.status, 'queued');
+    assert.match(requeued?.last_error ?? '', /stopped heartbeating/);
+  });
+
+  await jobTest('paused agents claim nothing, on any box', async (ws) => {
+    const id = `place-pause-${randomUUID().slice(0, 6)}`;
+    await makeBusiness(id, { slug: ws });
+    const jobId = await enqueue({ kind: 'render_video', placeId: id });
+
+    await setPaused(true);
+    assert.equal(await isPaused(), true);
+    assert.equal(await claim('worker-a'), undefined);
+    assert.equal(await claim('render-box', [RENDER_CAPABILITY]), undefined);
+
+    await setPaused(false);
+    assert.equal((await claim('worker-a'))?.id, jobId);
+    await complete(jobId);
+  });
+
+  console.log('\nrender');
+
+  await t('rendering refuses an audit that has not been approved', async () => {
+    const id = `place-unapproved-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, async () => {
+      await makeBusiness(id, { slug, stage: 'qualified' });
+      const approvalId = await createApproval({
+        kind: 'audit',
+        placeId: id,
+        payload: { auditId: null, props: { businessName: 'Test Co' } },
+      });
+
+      // Still pending. The render is the first thing downstream of the queue, so this
+      // is where "nothing happens without a human" stops being a convention.
+      const err = await rejects(() => renderVideo({ approvalId }), NotApprovedError);
+      assert.match(err.message, /pending/);
+    });
+  });
+
+  await t('approving an audit queues the render off the approved copy', async () => {
+    const id = `place-approve-render-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, async () => {
+      await makeBusiness(id, { slug, stage: 'qualified' });
+      await logInitialStage(id, 'test');
+    });
+
+    const approvalId = await withWorkspace(slug, () =>
+      createApproval({
+        kind: 'audit',
+        placeId: id,
+        payload: { auditId: null, props: { businessName: 'Test Co' } },
+      }),
+    );
+
+    const decision = await services.approveItem(slug, approvalId, {
+      by: 'test',
+      editedPayload: { auditId: null, props: { businessName: 'Edited Co' } },
+    });
+
+    assert.ok(decision.jobId, 'approving an audit should queue a render');
+
+    await withWorkspace(slug, async () => {
+      const job = await getJob(decision.jobId as string);
+      assert.equal(job?.kind, 'render_video');
+      assert.equal(job?.status, 'queued');
+      // Only a render-capable box may pick it up.
+      assert.equal(job?.requires, RENDER_CAPABILITY);
+      assert.equal(job?.payload.approvalId, approvalId);
+
+      // And the render will read the human's edit, not the agent's draft.
+      const props = (await requireApproved(approvalId, 'audit')).props as { businessName: string };
+      assert.equal(props.businessName, 'Edited Co');
+    });
+  });
+
+  await t('a rejected audit queues nothing', async () => {
+    const id = `place-reject-render-${randomUUID().slice(0, 6)}`;
+    await withWorkspace(slug, async () => {
+      await makeBusiness(id, { slug, stage: 'qualified' });
+      await logInitialStage(id, 'test');
+    });
+
+    const approvalId = await withWorkspace(slug, () =>
+      createApproval({ kind: 'audit', placeId: id, payload: { auditId: null, props: {} } }),
+    );
+
+    const decision = await services.rejectItem(slug, approvalId, {
+      by: 'test',
+      reason: 'the finding is too thin to send',
+    });
+    assert.equal(decision.jobId, null);
+
+    await withWorkspace(slug, async () => {
+      const queued = (await listJobs('queued')).filter((j) => j.place_id === id);
+      assert.equal(queued.length, 0);
+    });
   });
 
   console.log('\nworkspaces');

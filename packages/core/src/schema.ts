@@ -22,6 +22,51 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export const JOB_KINDS = ['render_video'] as const;
+export type JobKind = (typeof JOB_KINDS)[number];
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface Job {
+  id: string;
+  workspace_id: string;
+  place_id: string | null;
+  kind: JobKind;
+  payload: Record<string, unknown>;
+  status: JobStatus;
+  /** Capability a worker must advertise to claim this. 'any' means unrestricted. */
+  requires: string;
+  attempts: number;
+  max_attempts: number;
+  run_after: Date;
+  claimed_by: string | null;
+  claimed_at: Date | null;
+  heartbeat_at: Date | null;
+  last_error: string | null;
+  result: Record<string, unknown> | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export type VideoStatus = 'queued' | 'rendering' | 'rendered' | 'failed';
+
+export interface Video {
+  id: string;
+  workspace_id: string;
+  place_id: string;
+  audit_id: string | null;
+  status: VideoStatus;
+  token: string | null;
+  url: string | null;
+  poster_url: string | null;
+  duration_s: number | null;
+  max_watched_pct: number;
+  first_played_at: Date | null;
+  cost_usd: number | null;
+  rendered_at: Date | null;
+  created_at: Date;
+}
+
 export const SUPPRESSION_REASONS = [
   'opt_out', 'not_interested', 'bounce', 'existing_client', 'competitor_of_client',
   'cooldown', 'manual', 'complaint',

@@ -3,8 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "//workspaces": "packages/video is deliberately NOT a workspace. It is a separate npm install that runs on the render box, and hoisting Remotion + Chromium into the engine's node_modules would put a browser on VPS1 that nothing there should be running.",
   "workspaces": [
-    "packages/*"
+    "packages/core",
+    "packages/api",
+    "packages/dashboard"
   ],
   "scripts": {
     "dev:up": "docker compose -f docker-compose.dev.yml up -d",
@@ -18,6 +21,7 @@
     "tune-vertical": "npm run tune-vertical -w @growth-engine/core --",
     "set-budget": "npm run set-budget -w @growth-engine/core --",
     "pipeline": "npm run pipeline -w @growth-engine/core --",
+    "worker": "npm run worker -w @growth-engine/core --",
     "api": "npm run start -w @growth-engine/api",
     "dashboard": "npm run dev -w @growth-engine/dashboard",
     "build": "npm run build -w @growth-engine/dashboard",

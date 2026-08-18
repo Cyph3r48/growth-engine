@@ -5,3 +5,4 @@ export * from './activities.js';
 export * from './suppression.js';
 export * from './lifecycle.js';
 export * from './approvals.js';
+export * from './jobs.js';

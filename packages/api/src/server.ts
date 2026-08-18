@@ -18,8 +18,9 @@ import {
   listApprovals, getApproval, approveItem, rejectItem,
   getPipeline, getBusiness, explainScore, getCosts, moveStage, shutdown,
   listSettings, setSetting, clearSetting, settingsSecretConfigured,
+  listJobs, pauseAgents, agentsPaused,
 } from '@growth-engine/core/services';
-import { STAGES, type ApprovalKind, type Stage } from '@growth-engine/core';
+import { STAGES, type ApprovalKind, type JobStatus, type Stage } from '@growth-engine/core';
 
 const WORKSPACE = process.env.WORKSPACE ?? 'workspace';
 const PORT = Number(process.env.API_PORT ?? 4000);
@@ -109,6 +110,27 @@ app.get('/api/business/:placeId', async (request, reply) => {
   const detail = await getBusiness(WORKSPACE, placeId);
   if (!detail) return reply.code(404).send({ error: 'not found' });
   return { ...detail, score: await explainScore(WORKSPACE, placeId) };
+});
+
+// --- the queue and the kill switch ------------------------------------------------
+
+app.get('/api/jobs', async (request) => {
+  const { status } = request.query as { status?: JobStatus };
+  return { jobs: await listJobs(WORKSPACE, status), paused: await agentsPaused(WORKSPACE) };
+});
+
+/**
+ * The kill switch the dashboard rail has always shown. It stops workers claiming new
+ * work on every box, not just this one — which is the whole reason it had to wait for
+ * the job queue to exist before it could mean anything.
+ */
+app.post('/api/agents/pause', async (request, reply) => {
+  const { paused } = request.body as { paused?: boolean };
+  if (typeof paused !== 'boolean') {
+    return reply.code(400).send({ error: 'paused must be true or false' });
+  }
+  await pauseAgents(WORKSPACE, paused);
+  return { paused };
 });
 
 app.get('/api/costs', async (request) => {

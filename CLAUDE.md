@@ -101,8 +101,8 @@ below the free monthly allowance — if you need a new field, flag the cost, don
 
 ## Remotion pitfalls
 
-The video pipeline source is **not in this repo yet** — see `MEMORY.md`. These apply when
-it lands in `packages/video`.
+The pipeline lives in `packages/video`. It is a **separate npm install** — deliberately
+not a root workspace, so Remotion and Chromium never get hoisted onto VPS1.
 
 - **Scene durations are derived from audio length, not hardcoded.** `calculateMetadata` in
   `src/Root.tsx` measures the six narration mp3s and sets scene frames. Do not reintroduce
@@ -112,6 +112,10 @@ it lands in `packages/video`.
 - Props are passed via `--props=<file>`, never inline. Business names contain `&` and quotes.
 - Renders are sequential; parallelism comes from `--concurrency` within a single render.
   On VPS B use 3. Higher thrashes RAM (~1.5–2 GB per Chromium instance).
+- **No ElevenLabs credentials renders a silent video rather than failing.** Scene lengths
+  fall back to the fixed defaults and the result is flagged `silent` all the way into the
+  approval queue. That is how the pipeline is developed before TTS is paid for — a silent
+  video is never sendable, and the flag is what stops one being sent by accident.
 
 ## Commands
 
@@ -120,10 +124,16 @@ Engine (root):
 npm run migrate                 # apply db/migrations in order, idempotent
 npm run discover hvac           # weekly discovery run, the-target-market
 npm run discover medspa --radius 20000 --target 15
+npm run worker                  # claims unrestricted jobs only
+WORKER_CAPABILITIES=render npm run worker   # a render box
 npm run typecheck
 ```
 
-Video (`cd packages/video`, once it exists):
+Renders are dispatched by the worker, never called directly: approving an audit queues a
+`render_video` job, and only a worker advertising the `render` capability claims it. A box
+without that capability never renders, which is what keeps 1080p work off VPS A.
+
+Video (`cd packages/video`, its own `npm i`):
 ```bash
 npm run start                          # Remotion Studio, live preview
 npm run voiceover data/businesses.json # narration only

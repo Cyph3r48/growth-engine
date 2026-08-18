@@ -48,6 +48,8 @@ export {
   buildAudit,
   queueOutreach,
   pauseAgents,
+  agentsPaused,
+  listJobs,
   moveStage,
   NotImplementedError,
   type DiscoveryInput,

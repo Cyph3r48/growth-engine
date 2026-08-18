@@ -1,0 +1,25 @@
+{
+  "name": "growth-engine-audit-video",
+  "version": "1.1.0",
+  "private": true,
+  "scripts": {
+    "start": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts AuditVideo out/audit-video.mp4",
+    "voiceover": "tsx scripts/generate-voiceover.ts",
+    "batch": "tsx scripts/render-batch.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "remotion": "^4.0.136",
+    "@remotion/cli": "^4.0.136",
+    "@remotion/media-utils": "^4.0.136"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "tsx": "^4.7.0",
+    "@types/react": "^18.2.0",
+    "@types/node": "^20.11.0"
+  }
+}

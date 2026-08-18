@@ -1,6 +1,8 @@
 import { query, withWorkspace, withTx } from '../db.js';
 import * as core from '../approvals.js';
 import { transitionStage } from '../lifecycle.js';
+import { enqueue } from '../jobs.js';
+import { RENDER_CAPABILITY } from '../agents/video.js';
 import type { Approval, ApprovalKind } from '../schema.js';
 
 /**
@@ -22,6 +24,8 @@ export interface DecisionResult {
   status: 'approved' | 'rejected';
   /** The stage move the decision caused, when it caused one. */
   transition: { from: string; to: string } | null;
+  /** The job the decision queued, when it queued one. */
+  jobId: string | null;
 }
 
 /**
@@ -45,6 +49,7 @@ export async function approveItem(
       await core.approveItem(id, opts);
 
       let transition: DecisionResult['transition'] = null;
+      let jobId: string | null = null;
 
       if (approval.kind === 'audit' && approval.place_id) {
         await query(`UPDATE audits SET status = 'approved' WHERE id = $1`, [auditIdOf(approval, opts)]);
@@ -52,9 +57,20 @@ export async function approveItem(
           actor: opts.by,
           reason: 'audit approved',
         });
+
+        // Queue the render off the approved copy. Enqueuing inside this transaction is
+        // deliberate: if the approval rolls back, so does the job, and no worker ever
+        // sees a render for copy that was never approved. This is not one agent calling
+        // another — it writes state and lets the worker dispatch.
+        jobId = await enqueue({
+          kind: 'render_video',
+          placeId: approval.place_id,
+          payload: { approvalId: id, auditId: auditIdOf(approval, opts) },
+          requires: RENDER_CAPABILITY,
+        });
       }
 
-      return { id, status: 'approved' as const, transition };
+      return { id, status: 'approved' as const, transition, jobId };
     });
   });
 }
@@ -84,7 +100,7 @@ export async function rejectItem(
         ]);
       }
 
-      return { id, status: 'rejected' as const, transition: null };
+      return { id, status: 'rejected' as const, transition: null, jobId: null };
     });
   });
 }

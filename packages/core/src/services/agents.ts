@@ -10,7 +10,8 @@ import { withWorkspace } from '../db.js';
 import { transitionStage } from '../lifecycle.js';
 import * as discovery from '../agents/discovery.js';
 import * as audit from '../agents/audit.js';
-import type { Stage } from '../schema.js';
+import * as jobs from '../jobs.js';
+import type { Job, JobStatus, Stage } from '../schema.js';
 
 export class NotImplementedError extends Error {
   constructor(operation: string, wp: string) {
@@ -57,12 +58,25 @@ export async function queueOutreach(
 }
 
 /**
- * The kill switch. Deliberately unbuilt: every agent today is invoked synchronously from
- * a CLI command, so Ctrl-C is the kill switch and a flag in the database would be
- * theatre. This becomes real when the job queue lands and work outlives the terminal.
+ * The kill switch. Real now that work outlives the terminal that started it: paused
+ * workers claim nothing on any box, so this stops the pipeline everywhere rather than
+ * only where someone happens to be holding Ctrl-C.
+ *
+ * A job already running is left to finish. Killing a render halfway produces a corrupt
+ * file and an attempt that has to be redone anyway; the useful guarantee is that nothing
+ * *new* starts.
  */
-export async function pauseAgents(_workspace: string, _paused: boolean): Promise<void> {
-  throw new NotImplementedError('pauseAgents', 'WP-7, with the job queue');
+export function pauseAgents(workspace: string, paused: boolean): Promise<void> {
+  return withWorkspace(workspace, () => jobs.setPaused(paused));
+}
+
+export function agentsPaused(workspace: string): Promise<boolean> {
+  return withWorkspace(workspace, () => jobs.isPaused());
+}
+
+/** What the queue is doing, for the dashboard and for `npm run pipeline`. */
+export function listJobs(workspace: string, status?: JobStatus): Promise<Job[]> {
+  return withWorkspace(workspace, () => jobs.listJobs(status));
 }
 
 /**
