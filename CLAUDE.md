@@ -70,6 +70,10 @@ Render work never runs on VPS A. A 1080p render will starve Postgres.
   Never write a stage that isn't a legal transition from the current one.
 - Vertical-specific values (ticket size, call volume, close rate, scoring weights, tone) live
   in the `verticals` table, never in code. Adding a vertical must be an INSERT.
+- **Benchmarks are inherited at read time.** A workspace override created by
+  `tune-vertical` snapshots benchmarks as they were that day; `getVertical()` fills them
+  from the global row when the override has no `monthly_calls` of its own, so researching
+  a vertical reaches every market. A market with its own numbers keeps them.
 - Dead leads get `reapproach_after`, not deletion.
 - Costs in `activities.cost_usd`, written by the agent that incurred them.
 - Secrets from env only. Never commit a key, never log one.
@@ -127,6 +131,7 @@ npm run discover medspa --radius 20000 --target 15
 npm run worker                  # claims unrestricted jobs only
 WORKER_CAPABILITIES=render npm run worker   # a render box
 npm run web                     # public video host, landing pages at /a/{token}
+npm run sweep                   # lifecycle rules once; --upsell also proposes offers
 npm run typecheck
 ```
 

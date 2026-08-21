@@ -19,6 +19,8 @@ import {
   getPipeline, getBusiness, explainScore, getCosts, moveStage, shutdown,
   listSettings, setSetting, clearSetting, settingsSecretConfigured,
   listJobs, pauseAgents, agentsPaused,
+  getFunnel, getScoreCalibration, getSegmentPerformance, getWatchVsReply, getActivityFeed,
+  getClientHealth, runLifecycleSweep, runUpsellSweep,
 } from '@growth-engine/core/services';
 import { STAGES, type ApprovalKind, type JobStatus, type Stage } from '@growth-engine/core';
 
@@ -131,6 +133,48 @@ app.post('/api/agents/pause', async (request, reply) => {
   }
   await pauseAgents(WORKSPACE, paused);
   return { paused };
+});
+
+// --- performance and activity (BUILD_SPEC 8.3, 8.4, 8.5) --------------------------
+
+app.get('/api/performance', async (request) => {
+  const { by } = request.query as { by?: 'finding_type' | 'vertical' };
+  const [funnel, calibration, segments, watch] = await Promise.all([
+    getFunnel(WORKSPACE),
+    getScoreCalibration(WORKSPACE),
+    getSegmentPerformance(WORKSPACE, by === 'vertical' ? 'vertical' : 'finding_type'),
+    getWatchVsReply(WORKSPACE),
+  ]);
+  return { funnel, calibration, segments, watch, segmentedBy: by ?? 'finding_type' };
+});
+
+app.get('/api/activity', async (request) => {
+  const { agent, limit } = request.query as { agent?: string; limit?: string };
+  return {
+    activity: await getActivityFeed(WORKSPACE, {
+      ...(agent ? { agent } : {}),
+      ...(limit ? { limit: Number(limit) } : {}),
+    }),
+    jobs: await listJobs(WORKSPACE),
+    paused: await agentsPaused(WORKSPACE),
+  };
+});
+
+app.get('/api/clients', async () => ({ clients: await getClientHealth(WORKSPACE) }));
+
+/**
+ * Run the time-driven rules now instead of waiting for the worker. Both sweeps are
+ * idempotent and neither contacts anyone — the upsell sweep's only output is a draft in
+ * the approval queue.
+ */
+app.post('/api/sweep', async (request, reply) => {
+  const { upsell } = request.body as { upsell?: boolean };
+  try {
+    const lifecycle = await runLifecycleSweep(WORKSPACE);
+    return { lifecycle, upsell: upsell ? await runUpsellSweep(WORKSPACE) : null };
+  } catch (err) {
+    return reply.code(400).send({ error: message(err) });
+  }
 });
 
 app.get('/api/costs', async (request) => {

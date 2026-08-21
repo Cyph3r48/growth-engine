@@ -85,6 +85,93 @@ export interface SettingStatus {
   updatedAt: string | null;
 }
 
+export interface PipelineCard {
+  place_id: string;
+  name: string;
+  vertical: string;
+  stage: string;
+  discovery_score: number | null;
+  days_in_stage: number;
+  last_contacted_at: string | null;
+  touch_count: number;
+  stale: boolean;
+}
+
+export interface Job {
+  id: string;
+  kind: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  place_id: string | null;
+  requires: string;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface ActivityRow {
+  id: number;
+  place_id: string | null;
+  agent: string;
+  action: string;
+  service: string | null;
+  status: 'ok' | 'error';
+  cost_usd: number;
+  duration_ms: number | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface FunnelStep {
+  stage: string;
+  reached: number;
+  current: number;
+  conversion: number | null;
+}
+
+export interface CalibrationBucket {
+  bucket: number;
+  leads: number;
+  replied: number;
+  booked: number;
+  closed: number;
+  replyRate: number | null;
+  bookedRate: number | null;
+}
+
+export interface SegmentPerformance {
+  segment: string;
+  leads: number;
+  replied: number;
+  booked: number;
+  closed: number;
+  mrr: number | null;
+}
+
+export interface WatchBand {
+  band: string;
+  leads: number;
+  replied: number;
+  replyRate: number | null;
+}
+
+export interface ClientHealth {
+  placeId: string;
+  name: string;
+  plan: string | null;
+  mrr: number | null;
+  clientSince: string | null;
+  tenureDays: number | null;
+  stage: string;
+  calls30d: number;
+  afterHours30d: number;
+  booked30d: number;
+  callsPrev30d: number;
+  avgHandleS: number | null;
+  lastCallAt: string | null;
+  lastContactedAt: string | null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -124,5 +211,39 @@ export const api = {
     request(`/api/approvals/${id}/reject`, {
       method: 'POST',
       body: JSON.stringify({ by: 'human', reason }),
+    }),
+
+  getPipeline: () => request<{ pipeline: PipelineCard[] }>('/api/pipeline'),
+
+  moveStage: (placeId: string, to: string, reason?: string) =>
+    request<{ from: string; to: string }>(`/api/business/${encodeURIComponent(placeId)}/stage`, {
+      method: 'POST',
+      body: JSON.stringify({ to, by: 'human', ...(reason ? { reason } : {}) }),
+    }),
+
+  getActivity: () =>
+    request<{ activity: ActivityRow[]; jobs: Job[]; paused: boolean }>('/api/activity'),
+
+  setPaused: (paused: boolean) =>
+    request<{ paused: boolean }>('/api/agents/pause', {
+      method: 'POST',
+      body: JSON.stringify({ paused }),
+    }),
+
+  getPerformance: (by: 'finding_type' | 'vertical' = 'finding_type') =>
+    request<{
+      funnel: FunnelStep[];
+      calibration: CalibrationBucket[];
+      segments: SegmentPerformance[];
+      watch: WatchBand[];
+      segmentedBy: string;
+    }>(`/api/performance?by=${by}`),
+
+  getClients: () => request<{ clients: ClientHealth[] }>('/api/clients'),
+
+  sweep: (upsell = false) =>
+    request<{ lifecycle: Record<string, string[]>; upsell: unknown }>('/api/sweep', {
+      method: 'POST',
+      body: JSON.stringify({ upsell }),
     }),
 };

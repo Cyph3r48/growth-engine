@@ -28,7 +28,8 @@
     "build": "npm run build -w @growth-engine/dashboard",
     "test": "npm run test -w @growth-engine/core",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "web": "npm run start -w @growth-engine/web"
+    "web": "npm run start -w @growth-engine/web",
+    "sweep": "npm run sweep -w @growth-engine/core --"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

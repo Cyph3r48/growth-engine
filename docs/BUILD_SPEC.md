@@ -111,9 +111,25 @@ Enum with defined transitions, each with a trigger and an owning agent.
 | `upsell_targeted` → `expanded` | Additional MRR booked | Upsell |
 | any → `churn_risk` | Health rule fires (§6.6) | Upsell |
 | `churn_risk` → `churned` | Cancellation | Lifecycle |
+| `churn_risk` → `client` | Health recovered — call volume back to normal | Lifecycle |
+| `upsell_targeted` → `client` | Upsell declined; still a client | Upsell |
+| `expanded` → `upsell_targeted` | A later upsell rule fires | Upsell |
 | any → `declined` | Explicit no | Reply / Lifecycle |
+| `rejected` → `qualified` | `reapproach_after` passed | Lifecycle |
+| `no_response` → `qualified` | `reapproach_after` passed | Lifecycle |
+| `declined` → `qualified` | `reapproach_after` passed | Lifecycle |
+| `churned` → `qualified` | `reapproach_after` passed — win-back | Lifecycle |
 
 `rejected`, `no_response`, `declined`, `churned` all set `reapproach_after`. A "not right now" in September is a warm lead in February — and a second audit with fresh data beats any cold first touch.
+
+**Re-approach returns a lead to `qualified`, not to where it left off.** The audit that
+failed to land is months stale by then, and its findings were drawn from reviews that have
+since moved; re-entering at `audited` would send that stale audit. Going back to
+`qualified` forces a fresh one, which is the whole reason the lead was worth keeping.
+
+The `reapproach_after` gate is enforced by the lifecycle sweep, not by the transition
+table — an operator moving a lead by hand on the board is exercising judgement the date
+doesn't have.
 
 ### 3.3 `activities` — event log
 

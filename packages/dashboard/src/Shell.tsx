@@ -10,12 +10,11 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { c, font, glass, displayTitle } from './theme';
 
-/** Only the queue is built. The rest are the design's later screens — WP-11. */
 const NAV = [
   { id: 'queue', label: 'Approvals', built: true },
-  { id: 'board', label: 'Pipeline', built: false },
-  { id: 'log', label: 'Agent activity', built: false },
-  { id: 'perf', label: 'Performance', built: false },
+  { id: 'board', label: 'Pipeline', built: true },
+  { id: 'log', label: 'Agent activity', built: true },
+  { id: 'perf', label: 'Performance', built: true },
   { id: 'settings', label: 'Settings', built: true },
 ] as const;
 

@@ -11,6 +11,9 @@ import { transitionStage } from '../lifecycle.js';
 import * as discovery from '../agents/discovery.js';
 import * as audit from '../agents/audit.js';
 import * as jobs from '../jobs.js';
+import * as lifecycle from '../agents/lifecycle.js';
+import * as upsell from '../agents/upsell.js';
+import * as vapi from '../integrations/vapi.js';
 import type { Job, JobStatus, Stage } from '../schema.js';
 
 export class NotImplementedError extends Error {
@@ -77,6 +80,43 @@ export function agentsPaused(workspace: string): Promise<boolean> {
 /** What the queue is doing, for the dashboard and for `npm run pipeline`. */
 export function listJobs(workspace: string, status?: JobStatus): Promise<Job[]> {
   return withWorkspace(workspace, () => jobs.listJobs(status));
+}
+
+export type { SweepResult } from '../agents/lifecycle.js';
+export type { UpsellResult, UpsellCandidate } from '../agents/upsell.js';
+export type { ClientHealth } from '../integrations/vapi.js';
+
+/**
+ * Time-driven transitions: leads that went quiet, dead leads whose cooling-off expired,
+ * clients whose call volume collapsed. Safe to run repeatedly — every rule is a date or
+ * a count, so a second run in the same hour changes nothing.
+ */
+export function runLifecycleSweep(workspace: string): Promise<lifecycle.SweepResult> {
+  return withWorkspace(workspace, () => lifecycle.runLifecycleSweep());
+}
+
+/**
+ * Proposes upsell offers into the queue. It never sends and never prices — the numbers
+ * in the offer are the client's own usage, and the pitch is a draft for a human.
+ */
+export function runUpsellSweep(workspace: string): Promise<upsell.UpsellResult> {
+  return withWorkspace(workspace, () => upsell.runUpsellSweep());
+}
+
+/** Tenure, plan, usage and the trend that precedes churn. */
+export function getClientHealth(workspace: string): Promise<vapi.ClientHealth[]> {
+  return withWorkspace(workspace, () => vapi.getClientHealth());
+}
+
+/**
+ * Record one Vapi call. Warm only — this stores that a call happened to a client's own
+ * inbound line. Nothing here can place one.
+ */
+export function ingestCallEvent(
+  workspace: string,
+  event: vapi.VapiCallEvent,
+): Promise<{ id: string; afterHours: boolean } | undefined> {
+  return withWorkspace(workspace, () => vapi.recordCallEvent(event));
 }
 
 /**

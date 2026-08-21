@@ -18,9 +18,12 @@ import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
+import { timingSafeEqual } from 'node:crypto';
+
 import {
-  getVideoByToken, recordWatchEvent, isWatchEvent, shutdown,
+  getVideoByToken, recordWatchEvent, isWatchEvent, shutdown, ingestCallEvent,
 } from '@growth-engine/core/services';
+import { parseVapiWebhook } from '@growth-engine/core';
 
 import { landingPage, notFoundPage } from './page.js';
 
@@ -37,6 +40,15 @@ const HOST = process.env.WEB_HOST ?? '127.0.0.1';
  * meaningless — worse than not having one, because it would look real.
  */
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+
+const WORKSPACE = process.env.WORKSPACE ?? 'workspace';
+
+/**
+ * Vapi's shared secret, sent as `x-vapi-secret`. With none configured the endpoint
+ * refuses every call rather than accepting anonymous writes — client call history is
+ * upsell evidence and churn signal, and an open endpoint lets anyone author both.
+ */
+const VAPI_SECRET = process.env.VAPI_WEBHOOK_SECRET;
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? 'warn' },
@@ -108,6 +120,45 @@ app.post('/a/:token/event', async (request, reply) => {
 
   return reply.code(204).send();
 });
+
+/**
+ * Vapi call events (BUILD_SPEC §6.6).
+ *
+ * Warm only. This records that a client's own inbound line took a call; nothing here can
+ * place one, and no cold path exists to add to.
+ *
+ * It lives on the public host because Vapi has to reach it, and it is the one route here
+ * that writes something an operator will later read. That is exactly why it is the one
+ * route with a secret.
+ */
+app.post('/hooks/vapi', async (request, reply) => {
+  if (!VAPI_SECRET) return reply.code(503).send({ error: 'ingestion is not configured' });
+
+  const provided = String(request.headers['x-vapi-secret'] ?? '');
+  const expected = VAPI_SECRET;
+  const ok =
+    provided.length === expected.length &&
+    timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+  if (!ok) return reply.code(401).send({ error: 'unauthorized' });
+
+  const parsed = parseVapiWebhook(request.body);
+  // Acknowledge what we don't understand. Vapi retries any non-2xx indefinitely, so a
+  // shape we can't read would otherwise become a permanent redelivery loop.
+  if (!parsed) return reply.code(202).send({ ignored: true });
+
+  const placeId = placeIdFrom(request.body);
+  if (!placeId) return reply.code(202).send({ ignored: 'no placeId in metadata' });
+
+  const stored = await ingestCallEvent(WORKSPACE, { ...parsed, placeId });
+  return reply.code(202).send({ recorded: Boolean(stored), afterHours: stored?.afterHours ?? null });
+});
+
+/** Which client the call belongs to. Set as Vapi assistant metadata at provisioning. */
+function placeIdFrom(body: unknown): string | undefined {
+  const m = (body as any)?.message ?? body;
+  const id = m?.call?.metadata?.placeId ?? m?.metadata?.placeId ?? m?.call?.assistantOverrides?.metadata?.placeId;
+  return typeof id === 'string' && id ? id : undefined;
+}
 
 app.setNotFoundHandler((_request, reply) => reply.code(404).type('text/html').send(notFoundPage()));
 

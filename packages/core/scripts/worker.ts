@@ -17,6 +17,8 @@ import { withDefaultWorkspace, closePool } from '../src/db.js';
 import { config } from '../src/config.js';
 import { claim, complete, fail, heartbeat, reapStale, isPaused } from '../src/jobs.js';
 import { renderVideo } from '../src/agents/video.js';
+import { runLifecycleSweep } from '../src/agents/lifecycle.js';
+import { runUpsellSweep } from '../src/agents/upsell.js';
 import type { Job, JobKind } from '../src/schema.js';
 
 const WORKER_ID = process.env.WORKER_ID ?? `${hostname()}:${process.pid}`;
@@ -40,6 +42,12 @@ const HANDLERS: Record<JobKind, Handler> = {
     }
     return { ...(await renderVideo({ approvalId })) };
   },
+
+  // Both sweeps are pure time-and-count rules, so they need no capability and any box
+  // can run them. Re-running one changes nothing, which is what makes them safe to
+  // schedule bluntly rather than exactly-once.
+  lifecycle_sweep: async () => ({ ...(await runLifecycleSweep()) }),
+  upsell_sweep: async () => ({ ...(await runUpsellSweep()) }),
 };
 
 let stopping = false;

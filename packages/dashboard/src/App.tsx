@@ -3,6 +3,9 @@ import { api, type Approval, type Business, type ScoreExplanation } from './api'
 import { Shell, type View } from './Shell';
 import { Queue } from './Queue';
 import { Settings } from './Settings';
+import { Board } from './Board';
+import { Activity } from './Activity';
+import { Performance } from './Performance';
 import { c, font, displayTitle } from './theme';
 
 type Item = { approval: Approval; business: Business | null; score: ScoreExplanation | null };
@@ -21,7 +24,8 @@ export default function App() {
   // the whole requirement.
   const [view, setView] = useState<View>(() => {
     const requested = new URLSearchParams(window.location.search).get('view');
-    return requested === 'settings' ? 'settings' : 'queue';
+    const known: View[] = ['queue', 'board', 'log', 'perf', 'settings'];
+    return known.includes(requested as View) ? (requested as View) : 'queue';
   });
 
   const refresh = useCallback(async () => {
@@ -54,8 +58,32 @@ export default function App() {
         window.history.replaceState({}, '', url);
       }}
     >
+      {/* Above the screen switch, so a failed stage move on the board is as visible as
+          a failed approval in the queue. */}
+      {error && (
+        <div
+          style={{
+            borderRadius: 12,
+            padding: '12px 16px',
+            marginBottom: 18,
+            background: 'rgba(232,106,124,.1)',
+            border: '1px solid rgba(232,106,124,.4)',
+            color: '#F7C6CD',
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      )}
+
       {view === 'settings' ? (
         <Settings />
+      ) : view === 'board' ? (
+        <Board onError={setError} />
+      ) : view === 'log' ? (
+        <Activity onError={setError} />
+      ) : view === 'perf' ? (
+        <Performance onError={setError} />
       ) : (
       <>
       <div
@@ -84,22 +112,6 @@ export default function App() {
           </div>
         )}
       </div>
-
-      {error && (
-        <div
-          style={{
-            borderRadius: 12,
-            padding: '12px 16px',
-            marginBottom: 18,
-            background: 'rgba(232,106,124,.1)',
-            border: `1px solid rgba(232,106,124,.4)`,
-            color: '#F7C6CD',
-            fontSize: 13,
-          }}
-        >
-          {error}
-        </div>
-      )}
 
       {!loading && queue.length === 0 && !error && <QueueClear />}
 

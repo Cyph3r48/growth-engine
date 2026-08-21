@@ -15,19 +15,22 @@ import { STAGES, type Stage } from './schema.js';
 const LEGAL: Record<Stage, readonly Stage[]> = {
   discovered:      ['qualified', 'rejected'],
   qualified:       ['audited'],
-  rejected:        [],
+  // The four dead ends all re-enter at `qualified`, never where they left off: by the
+  // time reapproach_after comes round the old audit is months stale and its findings
+  // came from reviews that have since moved. Re-approach means a fresh audit or nothing.
+  rejected:        ['qualified'],
   audited:         ['outreached'],
   outreached:      ['engaged', 'no_response'],
   engaged:         ['booked'],
-  no_response:     [],
+  no_response:     ['qualified'],
   booked:          ['proposal'],
   proposal:        ['client'],
   client:          ['upsell_targeted'],
-  upsell_targeted: ['expanded'],
-  expanded:        [],
-  churn_risk:      ['churned'],
-  churned:         [],
-  declined:        [],
+  upsell_targeted: ['expanded', 'client'],
+  expanded:        ['upsell_targeted'],
+  churn_risk:      ['churned', 'client'],
+  churned:         ['qualified'],
+  declined:        ['qualified'],
 };
 
 /** Reachable from any stage — a health rule or an explicit no can fire at any point. */

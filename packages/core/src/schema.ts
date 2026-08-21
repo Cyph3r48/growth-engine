@@ -22,7 +22,7 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
-export const JOB_KINDS = ['render_video'] as const;
+export const JOB_KINDS = ['render_video', 'lifecycle_sweep', 'upsell_sweep'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';

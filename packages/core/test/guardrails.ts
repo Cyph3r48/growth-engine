@@ -17,7 +17,7 @@ import {
 } from '../src/suppression.js';
 import { transitionStage, logInitialStage, InvalidTransitionError } from '../src/lifecycle.js';
 import {
-  createApproval, approveItem, rejectItem, requireApproved, NotApprovedError,
+  createApproval, approveItem, rejectItem, requireApproved, getApproval, NotApprovedError,
 } from '../src/approvals.js';
 import { loadFixtureFile, loadFixtures, isFixturePlaceId } from '../src/fixtures.js';
 import { cityFromAddress, latestReviewAt, placeToBusinessFields } from '../src/integrations/places.js';
@@ -42,6 +42,9 @@ import { renderVideo, RENDER_CAPABILITY } from '../src/agents/video.js';
 import {
   getVideoByToken, recordWatchEvent, getWatchSummary, hashViewer, isWatchEvent,
 } from '../src/watch.js';
+import { runLifecycleSweep } from '../src/agents/lifecycle.js';
+import { runUpsellSweep } from '../src/agents/upsell.js';
+import { parseVapiWebhook, isAfterHours, recordCallEvent } from '../src/integrations/vapi.js';
 
 /** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
 const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
@@ -1497,6 +1500,251 @@ async function main(): Promise<void> {
     // The token path crosses workspaces because a browser has none to offer. This one
     // must not.
     await withWorkspace(other, async () => assert.equal(await getWatchSummary(placeId), undefined));
+  });
+
+  console.log('\nlifecycle sweep');
+
+  /** Put a business at a stage with the dates a rule reads, bypassing the transitions. */
+  async function seedAt(
+    ws: string, placeId: string, stage: string, fields: Record<string, unknown> = {},
+  ): Promise<void> {
+    await withWorkspace(ws, () => makeBusiness(placeId, { slug: ws }));
+    const sets = Object.keys(fields).map((k, i) => `${k} = $${i + 4}`).join(', ');
+    await pool.query(
+      `UPDATE businesses SET stage = $3${sets ? ', ' + sets : ''}
+        WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1) AND place_id = $2`,
+      [ws, placeId, stage, ...Object.values(fields)],
+    );
+  }
+
+  async function stageOf(ws: string, placeId: string): Promise<string> {
+    const row = await pool.query<{ stage: string }>(
+      `SELECT stage FROM businesses
+        WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1) AND place_id = $2`,
+      [ws, placeId],
+    );
+    return row.rows[0]!.stage;
+  }
+
+  await t('a lead that went quiet after outreach is marked no_response', async () => {
+    const ws = await makeWorkspace();
+    const quiet = `place-quiet-${randomUUID().slice(0, 6)}`;
+    const recent = `place-recent-${randomUUID().slice(0, 6)}`;
+
+    await seedAt(ws, quiet, 'outreached', { last_contacted_at: new Date(Date.now() - 30 * 86400000) });
+    await seedAt(ws, recent, 'outreached', { last_contacted_at: new Date(Date.now() - 2 * 86400000) });
+
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    assert.deepEqual(result.noResponse, [quiet]);
+    assert.equal(await stageOf(ws, quiet), 'no_response');
+    assert.equal(await stageOf(ws, recent), 'outreached', 'still inside the follow-up window');
+  });
+
+  await t('a stalled sequence is left visibly stuck, not buried', async () => {
+    const ws = await makeWorkspace();
+    const pendingTouch = `place-pending-${randomUUID().slice(0, 6)}`;
+    const neverTouched = `place-untouched-${randomUUID().slice(0, 6)}`;
+
+    await seedAt(ws, pendingTouch, 'outreached', { last_contacted_at: new Date(Date.now() - 30 * 86400000) });
+    await pool.query(
+      `INSERT INTO scheduled_touches (workspace_id, place_id, touch_number, due_at, status)
+       VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 2, now() + interval '1 day', 'pending')`,
+      [ws, pendingTouch],
+    );
+
+    // At `outreached` with nothing ever sent: that is a bug in the outreach agent, and
+    // marking it dead would hide the evidence.
+    await seedAt(ws, neverTouched, 'outreached');
+
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    assert.equal(result.noResponse.length, 0);
+    assert.equal(await stageOf(ws, pendingTouch), 'outreached');
+    assert.equal(await stageOf(ws, neverTouched), 'outreached');
+  });
+
+  await t('a dead lead past its cooling-off returns to qualified for a fresh audit', async () => {
+    const ws = await makeWorkspace();
+    const due = `place-due-${randomUUID().slice(0, 6)}`;
+    const notYet = `place-notyet-${randomUUID().slice(0, 6)}`;
+
+    await seedAt(ws, due, 'no_response', { reapproach_after: new Date(Date.now() - 86400000) });
+    await seedAt(ws, notYet, 'rejected', { reapproach_after: new Date(Date.now() + 30 * 86400000) });
+
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    assert.deepEqual(result.reapproached, [due]);
+    // Re-entry is at `qualified`, never `audited`: the old audit is months stale.
+    assert.equal(await stageOf(ws, due), 'qualified');
+    assert.equal(await stageOf(ws, notYet), 'rejected');
+
+    const cleared = await pool.query<{ reapproach_after: Date | null }>(
+      `SELECT reapproach_after FROM businesses
+        WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1) AND place_id = $2`,
+      [ws, due],
+    );
+    assert.equal(cleared.rows[0]!.reapproach_after, null, 'the next dead end sets its own date');
+  });
+
+  await t('an opt-out is never re-approached, however long ago it was', async () => {
+    const ws = await makeWorkspace();
+    const optedOut = `place-optout-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, optedOut, 'declined', { reapproach_after: new Date(Date.now() - 400 * 86400000) });
+    await withWorkspace(ws, () =>
+      addSuppression({ placeId: optedOut, reason: 'opt_out', note: 'asked not to be contacted' }),
+    );
+
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    // reapproach_after is a timer. An opt-out is a decision, and it does not expire
+    // because a date arrived.
+    assert.deepEqual(result.reapproached, []);
+    assert.deepEqual(result.suppressedSkipped, [optedOut], 'reported, not silently dropped');
+    assert.equal(await stageOf(ws, optedOut), 'declined');
+  });
+
+  await t('a client whose calls collapse is flagged, a quiet small one is not', async () => {
+    const ws = await makeWorkspace();
+    const collapsing = `place-collapse-${randomUUID().slice(0, 6)}`;
+    const small = `place-small-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, collapsing, 'client');
+    await seedAt(ws, small, 'client');
+
+    const calls = async (placeId: string, count: number, daysAgo: number) => {
+      for (let i = 0; i < count; i++) {
+        await pool.query(
+          `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at)
+           VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, $3, now() - make_interval(days => $4))`,
+          [ws, placeId, randomUUID(), daysAgo],
+        );
+      }
+    };
+
+    await calls(collapsing, 40, 45);   // baseline window
+    await calls(collapsing, 5, 10);    // recent window
+    await calls(small, 4, 45);         // a small shop having a quiet month
+    await calls(small, 1, 10);
+
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    assert.deepEqual(result.churnRisk, [collapsing]);
+    assert.equal(await stageOf(ws, small), 'client', 'below the baseline floor — noise, not churn');
+  });
+
+  console.log('\nupsell');
+
+  await t('a long-tenured receptionist-only client gets an offer, in the queue', async () => {
+    const ws = await makeWorkspace();
+    const ripe = `place-ripe-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, ripe, 'client', {
+      client_since: new Date(Date.now() - 200 * 86400000),
+      plan: 'receptionist',
+    });
+    await pool.query(
+      `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at, after_hours, booked)
+       SELECT (SELECT id FROM workspaces WHERE slug = $1), $2, gen_random_uuid()::text,
+              now() - interval '5 days', (i % 3 = 0), (i % 4 = 0)
+         FROM generate_series(1, 12) i`,
+      [ws, ripe],
+    );
+
+    const result = await withWorkspace(ws, () => runUpsellSweep());
+    assert.equal(result.proposed.length, 1);
+    assert.equal(result.proposed[0]!.calls, 12);
+    assert.equal(await stageOf(ws, ripe), 'upsell_targeted');
+
+    // It proposes; it never sends.
+    const approval = await withWorkspace(ws, () => getApproval(result.proposed[0]!.approvalId));
+    assert.equal(approval?.kind, 'upsell_offer');
+    assert.equal(approval?.status, 'pending');
+
+    // Running again must not stack a second offer on the same client.
+    const again = await withWorkspace(ws, () => runUpsellSweep());
+    assert.equal(again.proposed.length, 0);
+  });
+
+  await t('a client with no usage is never sent a usage-based offer', async () => {
+    const ws = await makeWorkspace();
+    const silent = `place-nousage-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, silent, 'client', {
+      client_since: new Date(Date.now() - 200 * 86400000),
+      plan: 'receptionist',
+    });
+
+    // "Your receptionist handled 0 calls, want to spend more?" is the one version of
+    // this message that loses the client you already have.
+    const result = await withWorkspace(ws, () => runUpsellSweep());
+    assert.equal(result.proposed.length, 0);
+    assert.equal(await stageOf(ws, silent), 'client');
+  });
+
+  console.log('\nvapi');
+
+  await t('only an end-of-call report becomes a call event', async () => {
+    const report = parseVapiWebhook({
+      message: {
+        type: 'end-of-call-report',
+        call: { id: 'call-1' },
+        startedAt: '2026-08-20T02:30:00Z',
+        durationSeconds: 91,
+        analysis: { structuredData: { booked: true } },
+      },
+    });
+    assert.equal(report?.providerCallId, 'call-1');
+    assert.equal(report?.durationS, 91);
+    assert.equal(report?.booked, true);
+
+    // Interim events would land as zero-second calls and halve every average.
+    assert.equal(parseVapiWebhook({ message: { type: 'status-update', call: { id: 'x' } } }), undefined);
+    assert.equal(parseVapiWebhook({ message: { type: 'end-of-call-report' } }), undefined);
+    assert.equal(parseVapiWebhook('nonsense'), undefined);
+
+    // Booked is read from structured data only — never grepped out of a summary, where
+    // "asked to be booked in but hung up" would become revenue on a dashboard.
+    const hungUp = parseVapiWebhook({
+      message: { type: 'end-of-call-report', call: { id: 'call-2' },
+                 summary: 'caller asked to be booked in but hung up' },
+    });
+    assert.equal(hungUp?.booked, false);
+  });
+
+  await t('after-hours is judged in the market local time', async () => {
+    // 02:30 UTC on a Thursday = 20:30 Wednesday in Denver, 22:30 Wednesday in the-second-market.
+    const evening = new Date('2026-08-20T02:30:00Z');
+    assert.equal(isAfterHours(evening, 'America/Denver'), true);
+    assert.equal(isAfterHours(evening, 'America/New_York'), true);
+
+    // 16:00 UTC Thursday = 10:00 Denver, 12:00 New York — open in both.
+    const midday = new Date('2026-08-20T16:00:00Z');
+    assert.equal(isAfterHours(midday, 'America/Denver'), false);
+    assert.equal(isAfterHours(midday, 'America/New_York'), false);
+
+    // A Saturday is after-hours whatever the clock says.
+    assert.equal(isAfterHours(new Date('2026-08-22T16:00:00Z'), 'America/Denver'), true);
+  });
+
+  await t('a retried webhook does not double a client call count', async () => {
+    const ws = await makeWorkspace();
+    const client = `place-vapi-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, client, 'client');
+
+    const event = {
+      providerCallId: `vapi-${randomUUID()}`,
+      placeId: client,
+      startedAt: new Date('2026-08-20T02:30:00Z'),
+      durationS: 60,
+      booked: false,
+      raw: {},
+    };
+
+    await withWorkspace(ws, () => recordCallEvent(event));
+    // Vapi retries any non-2xx indefinitely; a redelivery must be a no-op.
+    await withWorkspace(ws, () => recordCallEvent(event));
+
+    const rows = await pool.query(`SELECT id FROM client_call_events WHERE place_id = $1`, [client]);
+    assert.equal(rows.rowCount, 1);
+
+    // A call for a business that is not ours is a misconfiguration or a spoof, not data.
+    const orphan = await withWorkspace(ws, () =>
+      recordCallEvent({ ...event, providerCallId: randomUUID(), placeId: 'place-not-ours' }),
+    );
+    assert.equal(orphan, undefined);
   });
 
   console.log('\nworkspaces');
