@@ -29,7 +29,9 @@ import {
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
-import { BenchmarksUnverifiedError, getVertical, upsertVerticalOverride } from '../src/verticals.js';
+import {
+  BenchmarksUnverifiedError, getVertical, upsertVerticalOverride, assertBenchmarksVerified,
+} from '../src/verticals.js';
 import {
   getSetting, setSetting, clearSetting, listSettings, SettingsSecretMissing,
 } from '../src/settings.js';
@@ -323,12 +325,29 @@ async function main(): Promise<void> {
       assert.match(err.message, /verified_is_complete/);
     });
 
-    await t('both seeded verticals ship unverified', async () => {
-      const rows = await query<{ slug: string; benchmarks_verified: boolean }>(
-        `SELECT slug, benchmarks_verified FROM verticals WHERE workspace_id IS NULL ORDER BY slug`,
+    await t('a vertical is verified only once its numbers are sourced', async () => {
+      const rows = await query<{ slug: string; benchmarks_verified: boolean; sources: string | null }>(
+        `SELECT slug, benchmarks_verified, revenue_method->'sources' #>> '{}' AS sources
+           FROM verticals WHERE workspace_id IS NULL ORDER BY slug`,
       );
       assert.deepEqual(rows.map((r) => r.slug), ['hvac', 'medspa']);
-      assert.ok(rows.every((r) => !r.benchmarks_verified), 'no revenue claims until researched');
+
+      // hvac was researched on 2026-08-21 (db/migrations/006). medspa has not been, and
+      // must keep refusing until it is — the seed ships every vertical unverified and
+      // only research flips it.
+      const bySlug = Object.fromEntries(rows.map((r) => [r.slug, r]));
+      assert.equal(bySlug.medspa!.benchmarks_verified, false, 'no revenue claims until researched');
+      assert.equal(bySlug.hvac!.benchmarks_verified, true);
+
+      // Verified without a real citation is the state this whole mechanism exists to
+      // prevent, so the flag alone is not enough to assert.
+      const cited = await queryOne<{ sources: string }>(
+        `SELECT revenue_method->'sources'::text AS sources FROM verticals
+          WHERE workspace_id IS NULL AND slug = 'hvac'`,
+      );
+      const text = JSON.stringify(cited?.sources ?? '');
+      assert.ok(text.length > 400, 'hvac carries its full citations');
+      assert.doesNotMatch(text, /placeholder|todo|tbd|fixme/i);
     });
   });
 
@@ -623,12 +642,18 @@ async function main(): Promise<void> {
 
   await t('no revenue range while benchmarks are unverified', async () => {
     const ws = await makeWorkspace();
-    await services.runDiscovery(ws, { vertical: 'hvac' });
 
-    const err = await rejects(
-      () => services.buildAudit(ws, 'fixture:hvac-008'),
-      BenchmarksUnverifiedError,
+    // medspa, not hvac: hvac's benchmarks were researched on 2026-08-21, so it is no
+    // longer the vertical that demonstrates the refusal. medspa still is, and must stay
+    // that way until someone does the same work for it.
+    const placeId = `place-medspa-${randomUUID().slice(0, 6)}`;
+    await query(
+      `INSERT INTO businesses (workspace_id, place_id, name, vertical, stage)
+       VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Test Med Spa', 'medspa', 'qualified')`,
+      [ws, placeId],
     );
+
+    const err = await rejects(() => services.buildAudit(ws, placeId), BenchmarksUnverifiedError);
     assert.match(err.message, /benchmarks_verified = false/);
 
     const audits = await withWorkspace(ws, () =>
@@ -1082,16 +1107,23 @@ async function main(): Promise<void> {
 
   await t('an override inherits unverified benchmarks — tuning is not permission', async () => {
     const ws = await makeWorkspace();
+    const placeId = `place-tuned-medspa-${randomUUID().slice(0, 6)}`;
+
     await withWorkspace(ws, async () => {
       const tuned = await upsertVerticalOverride(await workspaceIdOf(ws), {
-        slug: 'hvac',
+        slug: 'medspa',
         qualifyThreshold: 50,
       });
       assert.equal(tuned.benchmarks_verified, false, 'retuning a market cannot unlock a dollar claim');
+
+      await query(
+        `INSERT INTO businesses (workspace_id, place_id, name, vertical, stage)
+         VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Tuned Med Spa', 'medspa', 'qualified')`,
+        [ws, placeId],
+      );
     });
 
-    await services.runDiscovery(ws, { vertical: 'hvac' });
-    await rejects(() => services.buildAudit(ws, 'fixture:hvac-008'), BenchmarksUnverifiedError);
+    await rejects(() => services.buildAudit(ws, placeId), BenchmarksUnverifiedError);
   });
 
   await t('an override with weights that do not sum to 1 is refused', async () => {
@@ -1105,6 +1137,44 @@ async function main(): Promise<void> {
     // The guard is at load, where a bad row can still be caught before it silently
     // rescales every score in that market.
     await rejects(() => services.runDiscovery(ws, { vertical: 'hvac' }), Error);
+  });
+
+  await t('a tuned market inherits researched benchmarks it never copied', async () => {
+    const ws = await makeWorkspace();
+
+    await withWorkspace(ws, async () => {
+      await upsertVerticalOverride(await workspaceIdOf(ws), { slug: 'hvac', qualifyThreshold: 55 });
+
+      // the-second-market's actual state: tuned on 2026-08-15, while hvac's benchmarks were
+      // still unverified, so the override snapshotted NULLs. Left shadowing the global,
+      // that snapshot means the market refuses to state a range forever — and nothing
+      // anywhere says why.
+      await query(
+        `UPDATE verticals SET monthly_calls = NULL, missed_call_rate = NULL, close_rate = NULL,
+                              avg_ticket_usd = NULL, benchmarks_verified = false
+          WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1) AND slug = 'hvac'`,
+        [ws],
+      );
+
+      const vertical = await getVertical('hvac');
+      assert.equal(vertical.qualify_threshold, 55, 'its own tuning survives');
+      assert.equal(vertical.benchmarks_verified, true, 'and it inherits the research');
+      assert.equal(vertical.monthly_calls, 150);
+      assert.doesNotThrow(() => assertBenchmarksVerified(vertical));
+    });
+  });
+
+  await t('a market that researched its own numbers keeps them', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws, { source: 'Synthetic per-market benchmarks for tests only.' });
+
+    await withWorkspace(ws, async () => {
+      const vertical = await getVertical('hvac');
+      // 320, not the global 150 — having its own monthly_calls is what marks a market
+      // as having done the work, and inheritance must not overwrite that.
+      assert.equal(vertical.monthly_calls, 320);
+      assert.equal(vertical.avg_ticket_usd, 480);
+    });
   });
 
   console.log('\njob queue');

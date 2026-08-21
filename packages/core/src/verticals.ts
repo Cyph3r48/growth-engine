@@ -8,17 +8,41 @@ import type { Vertical } from './schema.js';
  * Everything vertical-specific — ticket size, call volume, close rate, scoring weights,
  * thresholds, tone — comes from here. If adding a vertical ever needs a code change,
  * this table is wrong; fix the table.
+ *
+ * **Benchmarks are inherited at read time, not copied at write time.** An override row
+ * is created by `tune-vertical` to change scoring weights, and it snapshots whatever the
+ * global benchmarks were that day. Left to shadow, that snapshot goes stale the moment
+ * the global numbers are researched: the-second-market tuned its weights while hvac was
+ * unverified and would otherwise have kept refusing to state a range forever, with
+ * nothing anywhere saying why. A market that researches its own numbers still keeps
+ * them — having its own `monthly_calls` is what marks it as having done so.
  */
 export async function getVertical(slug: string): Promise<Vertical> {
   const workspaceId = currentWorkspaceId();
-  const row = await queryOne<Vertical>(
+  const rows = await query<Vertical>(
     `SELECT * FROM verticals
       WHERE slug = $2 AND (workspace_id = $1 OR workspace_id IS NULL)
-      ORDER BY workspace_id NULLS LAST
-      LIMIT 1`,
+      ORDER BY workspace_id NULLS LAST`,
     [workspaceId, slug],
   );
+
+  const override = rows.find((r) => r.workspace_id !== null);
+  const global = rows.find((r) => r.workspace_id === null);
+  const row = override ?? global;
   if (!row) throw new Error(`No vertical configured for "${slug}". Add a row, not a code path.`);
+
+  if (override && global && override.monthly_calls === null) {
+    return {
+      ...override,
+      avg_ticket_usd: global.avg_ticket_usd,
+      monthly_calls: global.monthly_calls,
+      missed_call_rate: global.missed_call_rate,
+      close_rate: global.close_rate,
+      revenue_method: global.revenue_method,
+      benchmarks_verified: global.benchmarks_verified,
+    };
+  }
+
   return row;
 }
 
