@@ -42,8 +42,13 @@ packages/video/.tmp/
 data/local/
 data/*.json
 !data/*.example.json
-# leads.json is derived from Leads/*.md by `npm run import-leads` — regenerate it
-!data/leads.json
+
+# The hand-researched lead lists and everything derived from them. These are real
+# businesses with real addresses and draft outreach written about them; they are private
+# input to the system, not part of it. `npm run import-leads` regenerates data/leads.json
+# from Leads/*.md on whichever box actually has them.
+Leads/
+data/leads.json
 *.csv
 !*.example.csv
 *.sqlite

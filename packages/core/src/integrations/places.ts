@@ -220,7 +220,7 @@ export function placeToBusinessFields(place: PlaceResult): BusinessFields {
 }
 
 /**
- * "1420 N Academy Blvd, the-target-market, CO 80909" → "the-target-market".
+ * "100 Example St, the-target-market, CO 80909" → "the-target-market".
  *
  * The city is second from the end: the last part is "STATE ZIP", and a suite or unit
  * line sits earlier in the string, never later.
