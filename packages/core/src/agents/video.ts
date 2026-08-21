@@ -27,6 +27,7 @@ import { query, queryOne, currentWorkspaceId } from '../db.js';
 import { tracked, assertBudget } from '../activities.js';
 import { requireApproved } from '../approvals.js';
 import { createApproval } from '../approvals.js';
+import { extractPoster, probeDurationSeconds } from '../lib/media.js';
 
 const VIDEO_DIR = fileURLToPath(new URL('../../../video/', import.meta.url));
 
@@ -44,6 +45,10 @@ export interface RenderVideoResult {
   path: string;
   /** True when it rendered without narration. Such a video must never be sent. */
   silent: boolean;
+  /** The landing-page token. WP-8 serves it at /a/{token}. */
+  token: string;
+  durationS: number | null;
+  posterPath: string | null;
   approvalId: string;
   warnings: string[];
 }
@@ -120,26 +125,42 @@ export async function renderVideo(input: RenderVideoInput): Promise<RenderVideoR
       }
 
       // Unguessable, and generated here so the row is complete the moment it is
-      // rendered. WP-8 serves it at /a/{token}; nothing serves it yet.
+      // rendered. The landing page at /a/{token} resolves it.
       const token = randomBytes(16).toString('base64url');
+
+      // Neither of these is worth failing a finished render over.
+      const durationS = await probeDurationSeconds(rendered.out);
+      const posterPath = await extractPoster(
+        rendered.out,
+        rendered.out.replace(/\.mp4$/, '.jpg'),
+      );
+      if (!posterPath) {
+        warnings.push('No poster frame — ffmpeg is not available on this box.');
+      }
 
       await query(
         `UPDATE videos SET status = 'rendered', url = $2, token = $3, rendered_at = now(),
-                           cost_usd = 0
+                           cost_usd = 0, duration_s = $4, poster_url = $5
           WHERE id = $1`,
-        [videoId, rendered.out, token],
+        [videoId, rendered.out, token, durationS, posterPath],
       );
 
       const approvalId = await createApproval({
         kind: 'audit_video',
         placeId,
-        payload: { videoId, auditId, path: rendered.out, silent: rendered.silent, warnings },
+        payload: {
+          videoId, auditId, path: rendered.out, silent: rendered.silent,
+          token, durationS, posterPath, warnings,
+        },
         evidence: { rendered_from_approval: input.approvalId, props },
       });
 
       ctx.note('video_id', videoId);
 
-      return { placeId, videoId, path: rendered.out, silent: rendered.silent, approvalId, warnings };
+      return {
+        placeId, videoId, path: rendered.out, silent: rendered.silent,
+        token, durationS, posterPath, approvalId, warnings,
+      };
     },
   );
 }

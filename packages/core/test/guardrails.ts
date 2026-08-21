@@ -39,6 +39,9 @@ import {
   enqueue, claim, complete, fail, heartbeat, reapStale, getJob, listJobs, setPaused, isPaused,
 } from '../src/jobs.js';
 import { renderVideo, RENDER_CAPABILITY } from '../src/agents/video.js';
+import {
+  getVideoByToken, recordWatchEvent, getWatchSummary, hashViewer, isWatchEvent,
+} from '../src/watch.js';
 
 /** The seeded hvac weights. Kept here so a config edit doesn't quietly rewrite a test. */
 const WEIGHTS = { recency: 0.4, count_fit: 0.25, rating_quality: 0.2, website_gap: 0.15 };
@@ -1363,6 +1366,137 @@ async function main(): Promise<void> {
       const queued = (await listJobs('queued')).filter((j) => j.place_id === id);
       assert.equal(queued.length, 0);
     });
+  });
+
+  console.log('\nwatch tracking');
+
+  /** A rendered video with a token, the state the landing page needs. */
+  async function makeVideo(ws: string, placeId: string, token: string): Promise<string> {
+    await withWorkspace(ws, () => makeBusiness(placeId, { slug: ws, name: 'Watched Co' }));
+    const row = await pool.query<{ id: string }>(
+      `INSERT INTO videos (workspace_id, place_id, status, token, url, duration_s)
+       VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'rendered', $3, '/tmp/x.mp4', 140)
+       RETURNING id`,
+      [ws, placeId, token],
+    );
+    return row.rows[0]!.id;
+  }
+
+  await t('a token resolves to exactly one video, and a wrong one to nothing', async () => {
+    const ws = await makeWorkspace();
+    const token = `tok-${randomUUID()}`;
+    const videoId = await makeVideo(ws, `place-watch-${randomUUID().slice(0, 6)}`, token);
+
+    const found = await getVideoByToken(token);
+    assert.equal(found?.video.id, videoId);
+    assert.equal(found?.businessName, 'Watched Co');
+
+    assert.equal(await getVideoByToken(`${token}x`), undefined);
+    assert.equal(await getVideoByToken(''), undefined);
+  });
+
+  await t('a video that has not rendered has no landing page', async () => {
+    const ws = await makeWorkspace();
+    const token = `tok-${randomUUID()}`;
+    const videoId = await makeVideo(ws, `place-unrendered-${randomUUID().slice(0, 6)}`, token);
+    await pool.query(`UPDATE videos SET status = 'rendering' WHERE id = $1`, [videoId]);
+
+    // A half-written file served to a prospect is worse than a dead link.
+    assert.equal(await getVideoByToken(token), undefined);
+  });
+
+  await t('watch progress only ever goes up', async () => {
+    const ws = await makeWorkspace();
+    const token = `tok-${randomUUID()}`;
+    const placeId = `place-progress-${randomUUID().slice(0, 6)}`;
+    await makeVideo(ws, placeId, token);
+
+    await recordWatchEvent({ token, kind: 'open' });
+    await recordWatchEvent({ token, kind: 'play' });
+    await recordWatchEvent({ token, kind: 'progress', pct: 75 });
+
+    // Seeking back, or a second viewer who bails early, must not erase the 75.
+    const after = await recordWatchEvent({ token, kind: 'progress', pct: 25 });
+    assert.equal(after?.maxWatchedPct, 75);
+
+    const ended = await recordWatchEvent({ token, kind: 'ended' });
+    assert.equal(ended?.maxWatchedPct, 100);
+
+    await withWorkspace(ws, async () => {
+      const summary = await getWatchSummary(placeId);
+      assert.equal(summary?.maxWatchedPct, 100);
+      assert.ok(summary?.firstPlayedAt, 'play stamps first_played_at');
+      assert.equal(summary?.events.length, 5);
+    });
+  });
+
+  await t('a malformed event is dropped rather than written', async () => {
+    const ws = await makeWorkspace();
+    const token = `tok-${randomUUID()}`;
+    const placeId = `place-malformed-${randomUUID().slice(0, 6)}`;
+    await makeVideo(ws, placeId, token);
+
+    // 33 is not a quartile. Recording it as a bare progress row would violate the CHECK
+    // and take the public endpoint down with a 500.
+    assert.equal(await recordWatchEvent({ token, kind: 'progress', pct: 33 }), undefined);
+    assert.equal(await recordWatchEvent({ token, kind: 'progress' }), undefined);
+    assert.equal(await recordWatchEvent({ token: 'nope', kind: 'play' }), undefined);
+    assert.equal(isWatchEvent('evil'), false);
+
+    await withWorkspace(ws, async () => {
+      const summary = await getWatchSummary(placeId);
+      assert.equal(summary?.events.length, 0);
+    });
+  });
+
+  await t('a viewer address is never stored raw, and needs a salt to be stored at all', async () => {
+    const ws = await makeWorkspace();
+    const token = `tok-${randomUUID()}`;
+    const placeId = `place-ip-${randomUUID().slice(0, 6)}`;
+    await makeVideo(ws, placeId, token);
+
+    const salt = process.env.TRACKING_SALT;
+    const settings = process.env.SETTINGS_SECRET;
+    try {
+      process.env.TRACKING_SALT = 'test-salt';
+      const hashed = hashViewer('203.0.113.9');
+      assert.ok(hashed && !hashed.includes('203.0.113.9'));
+      assert.equal(hashed, hashViewer('203.0.113.9'), 'stable within a day');
+      assert.notEqual(hashed, hashViewer('203.0.113.10'));
+
+      await recordWatchEvent({ token, kind: 'play', ip: '203.0.113.9' });
+
+      // An unsalted hash of an address is reversible by brute force over the whole
+      // address space — a raw IP wearing a disguise. No salt means no pseudonym.
+      delete process.env.TRACKING_SALT;
+      delete process.env.SETTINGS_SECRET;
+      assert.equal(hashViewer('203.0.113.9'), null);
+      await recordWatchEvent({ token, kind: 'progress', pct: 50, ip: '203.0.113.9' });
+
+      const rows = await pool.query<{ ip_hash: string | null }>(
+        `SELECT ip_hash FROM video_events WHERE place_id = $1 ORDER BY id`, [placeId],
+      );
+      assert.ok(rows.rows[0]!.ip_hash);
+      assert.equal(rows.rows[1]!.ip_hash, null);
+      assert.ok(rows.rows.every((r) => !String(r.ip_hash).includes('203.0.113')));
+    } finally {
+      if (salt === undefined) delete process.env.TRACKING_SALT;
+      else process.env.TRACKING_SALT = salt;
+      if (settings === undefined) delete process.env.SETTINGS_SECRET;
+      else process.env.SETTINGS_SECRET = settings;
+    }
+  });
+
+  await t('the operator view of watch data is workspace-scoped', async () => {
+    const ws = await makeWorkspace();
+    const other = await makeWorkspace();
+    const placeId = `place-scoped-${randomUUID().slice(0, 6)}`;
+    await makeVideo(ws, placeId, `tok-${randomUUID()}`);
+
+    await withWorkspace(ws, async () => assert.ok(await getWatchSummary(placeId)));
+    // The token path crosses workspaces because a browser has none to offer. This one
+    // must not.
+    await withWorkspace(other, async () => assert.equal(await getWatchSummary(placeId), undefined));
   });
 
   console.log('\nworkspaces');

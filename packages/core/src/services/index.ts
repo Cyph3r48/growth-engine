@@ -34,6 +34,18 @@ export {
 export { getCosts, type CostReport, type ServiceSpend } from './costs.js';
 
 export {
+  getVideoByToken,
+  recordWatchEvent,
+  getWatchSummary,
+  isWatchEvent,
+  PROGRESS_MARKS,
+  type WatchEvent,
+  type VideoByToken,
+  type RecordWatchResult,
+  type WatchSummary,
+} from './watch.js';
+
+export {
   listSettings,
   setSetting,
   clearSetting,

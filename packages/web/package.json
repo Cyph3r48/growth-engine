@@ -1,0 +1,16 @@
+{
+  "name": "@growth-engine/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/static": "^7.0.4",
+    "@growth-engine/core": "*",
+    "fastify": "^4.28.1"
+  }
+}

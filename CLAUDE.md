@@ -126,8 +126,15 @@ npm run discover hvac           # weekly discovery run, the-target-market
 npm run discover medspa --radius 20000 --target 15
 npm run worker                  # claims unrestricted jobs only
 WORKER_CAPABILITIES=render npm run worker   # a render box
+npm run web                     # public video host, landing pages at /a/{token}
 npm run typecheck
 ```
+
+`npm run api` and `npm run web` are **two different processes with two different threat
+models**. The API is the operator's console — it can approve sends and it runs
+unauthenticated on loopback. The web host faces the open internet and can only resolve
+one unguessable token to one video. Never merge them, and never add an operator route to
+`packages/web`.
 
 Renders are dispatched by the worker, never called directly: approving an audit queues a
 `render_video` job, and only a worker advertising the `render` capability claims it. A box
