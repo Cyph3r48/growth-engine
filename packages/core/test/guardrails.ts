@@ -8,6 +8,8 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { config, isLocalDatabase } from '../src/config.js';
 import { pool, query, queryOne, withWorkspace, closePool } from '../src/db.js';
@@ -105,6 +107,11 @@ async function verifyForTest(slug: string, opts: { source?: string } = {}): Prom
 async function workspaceIdOf(slug: string): Promise<string> {
   const row = await pool.query<{ id: string }>(`SELECT id FROM workspaces WHERE slug = $1`, [slug]);
   return row.rows[0]!.id;
+}
+
+/** Block and line comments out, so a static source check reads code and not prose. */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
 /** Assert that fn rejects, optionally with a specific error class. */
@@ -1879,6 +1886,73 @@ async function main(): Promise<void> {
     await services.runDiscovery(ws, { vertical: 'hvac' });
     const after = await services.listApprovals(ws, 'borderline_lead');
     assert.equal(after.length, queued.length);
+  });
+
+  console.log('\nmcp surface');
+
+  await t('the MCP server exposes no way to approve, reject, or send', async () => {
+    // A static read of the source, not an import: core must not depend on the MCP
+    // package, and the invariant is about what that file may *contain*, not only what it
+    // exports. A send path hidden behind an innocuous tool name would pass an
+    // exported-names check and fail this one.
+    //
+    // Comments are stripped first — the file explains at length which capabilities it
+    // deliberately lacks, and naming them in prose is the documentation, not a breach.
+    const toolsSource = stripComments(
+      readFileSync(fileURLToPath(new URL('../../mcp/src/tools.ts', import.meta.url)), 'utf8'),
+    );
+
+    // The services functions that decide something reaches a real business, or that
+    // read a secret. An agent that can call any of these has no review gate.
+    const forbidden = [
+      'approveItem', 'rejectItem', 'requireApproved', 'createApproval',
+      'sendEmail', 'send_email', 'getSetting', 'setSetting', 'addSuppression',
+      'transitionStage', 'ingestCallEvent',
+    ];
+
+    for (const name of forbidden) {
+      assert.ok(
+        !toolsSource.includes(name),
+        `packages/mcp/src/tools.ts references ${name} — approval and sending are human ` +
+          `actions taken in the dashboard, and no MCP tool may reach them`,
+      );
+    }
+
+    // And the tool names themselves.
+    for (const name of ['approve', 'reject', 'send_', 'delete_']) {
+      assert.doesNotMatch(
+        toolsSource,
+        new RegExp(`name:\\s*'[^']*${name}`),
+        `a tool named like "${name}" exists in the MCP surface`,
+      );
+    }
+  });
+
+  await t('every MCP tool is a real services call', async () => {
+    const toolsSource = readFileSync(
+      fileURLToPath(new URL('../../mcp/src/tools.ts', import.meta.url)),
+      'utf8',
+    );
+    const services = await import('../src/services/index.js');
+
+    // Whatever tools.ts imports from the services layer must actually exist there —
+    // a typo becomes a tool that throws only when Hermes happens to call it.
+    const importBlock = /from '@growth-engine\/core\/services';/.test(toolsSource)
+      ? toolsSource.slice(toolsSource.indexOf('import {'), toolsSource.indexOf("from '@growth-engine/core/services'"))
+      : '';
+    const imported = importBlock
+      .replace(/import\s*\{/, '')
+      .split(',')
+      .map((n) => n.trim())
+      .filter((n) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(n));
+
+    assert.ok(imported.length > 0, 'the MCP tools import from the services layer');
+    for (const name of imported) {
+      assert.ok(
+        name in services,
+        `tools.ts imports ${name} from the services layer, which does not export it`,
+      );
+    }
   });
 
   console.log('\nworkspaces');

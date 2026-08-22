@@ -8,6 +8,7 @@
     "packages/core",
     "packages/api",
     "packages/web",
+    "packages/mcp",
     "packages/dashboard"
   ],
   "scripts": {
@@ -29,7 +30,8 @@
     "test": "npm run test -w @growth-engine/core",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "web": "npm run start -w @growth-engine/web",
-    "sweep": "npm run sweep -w @growth-engine/core --"
+    "sweep": "npm run sweep -w @growth-engine/core --",
+    "mcp": "npm run start -w @growth-engine/mcp"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

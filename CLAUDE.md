@@ -131,9 +131,16 @@ npm run discover medspa --radius 20000 --target 15
 npm run worker                  # claims unrestricted jobs only
 WORKER_CAPABILITIES=render npm run worker   # a render box
 npm run web                     # public video host, landing pages at /a/{token}
+npm run mcp                     # MCP server — how Hermes reaches this (needs MCP_TOKEN)
 npm run sweep                   # lifecycle rules once; --upsell also proposes offers
 npm run typecheck
 ```
+
+**Three processes, three threat models.** `npm run api` is the operator's console;
+`npm run web` is the prospect-facing video host; `npm run mcp` is the machine surface
+Hermes calls. No MCP tool may approve, send, suppress, move a stage, or read a setting —
+a test reads `packages/mcp/src/tools.ts` and fails if one does. Approval is a human
+action in the dashboard, and that separation is the point.
 
 `npm run api` and `npm run web` are **two different processes with two different threat
 models**. The API is the operator's console — it can approve sends and it runs
