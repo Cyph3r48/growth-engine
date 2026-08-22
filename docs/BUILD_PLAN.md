@@ -258,6 +258,14 @@ Gmail API sending on the warmed domain. Follow-ups at +3d/+7d/+14d, distinct con
 cancelled on any reply. Reply classification and drafting into the approval queue. Bounces
 and opt-outs into suppression. **Blocked on email infrastructure — see below.**
 
+Three additions from `Outreach_Agent_SPEC.md` (see `docs/AGENT_COMPLIANCE.md`):
+- **Cal.com booking detection**, so `engaged → booked` is an observed fact rather than a
+  self-reported status. The spec asks for this explicitly.
+- **Pace first touches at 2–4/day**, not a weekly dump. The follow-up cadence is already
+  specified; the initial send spread is not.
+- **Draft-only, never auto-send.** The spec names this as a decision to make explicitly
+  before building. It is made: nothing auto-sends. Recorded here so it is not reopened.
+
 ### WP-10 — MCP server
 Thin wrappers over `@growth-engine/core/services`, bearer-token auth, served so Hermes on
 VPS2 can reach VPS1. Exposed: `run_discovery`, `build_audit`, `list_approvals`,
@@ -265,6 +273,15 @@ VPS2 can reach VPS1. Exposed: `run_discovery`, `build_audit`, `list_approvals`,
 `pause_agents`. **Never exposed:** `send_email`, `approve`, `delete_*`. Approval stays a
 human action in the dashboard — that separation is the whole point. Every tool under 20
 lines, calling one service function.
+
+**This is the only way Hermes ever reaches the Growth Engine.** The VISION is explicit:
+Hermes is a client that queues tasks and pulls results, never the thing storing the data,
+so its own memory never fills with client and campaign records. Same relationship it
+already has with the Cyph3r MCP server.
+
+Also carries the **notification path** the Client Lifecycle spec asks for (§6): stalled
+leads and churn-risk clients have to reach a person, not sit silently in a dashboard
+nobody opens. Push through Hermes rather than building a second alerting system.
 
 ### WP-11 — Lifecycle, upsell, med spa (Phase 3)
 Lifecycle sweeps, upsell rules against active clients, Vapi client-health ingestion
@@ -288,6 +305,59 @@ no LLM extraction without a source URL.
 **Decide before building:** CO SoS has no clean public API. For 15–20 leads a week, manual
 entry in the dashboard costs about ten minutes and is a legitimate answer. Do not build a
 fragile scraper before the pipeline has proven it's worth automating.
+
+### WP-14 — Spec compliance (do before WP-12)
+
+Four things the agent specs ask for that the build either half-did or got wrong. All small,
+all found by `docs/AGENT_COMPLIANCE.md`, and all cheaper to fix before deployment than
+after.
+
+- **Consume `regularOpeningHours` or drop it from the field mask.** It is requested on
+  every Details call and read nowhere. Paying for a field we ignore breaks the cost rule in
+  CLAUDE.md. Consuming it is the better fix: a review's timestamp falling outside the hours
+  Google publishes for that business is stronger evidence of an after-hours gap than the
+  regex over review text that currently decides it alone.
+- **Detect online booking.** `online_booking` is a declared `gap_types` entry on the seeded
+  `hvac` row, so the audit may name a gap it cannot observe. Same shape as the existing
+  chat-widget check, same file: look for Calendly, Acuity, Square Appointments, Booksy,
+  Vagaro, Mindbody, Boulevard. Med spa needs it more than HVAC.
+- **Queue borderline leads.** Scores between `reject_floor` and `qualify_threshold` stay at
+  `discovered` with a comment saying they are worth a human glance, and nothing ever asks
+  for one. Create the `borderline_lead` approval the kind already exists for.
+- **Correct the stage order in the two agent specs.** `Client_Lifecycle_Agent_SPEC.md`
+  and the VISION both list `Outreached → Audited`. The audit video *is* the first outreach
+  touch, so `audited → outreached` is correct — as BUILD_SPEC §3.2 and the code have it.
+  Fix the specs, not the code.
+
+**Decide, don't build: review response rate.** The Audit spec asks for it in §2 and §3. The
+Places API (New) `Review` resource has no owner-reply field, and owner responses are only
+exposed through the Google Business Profile API, which requires owning the listing. It
+cannot be read for a business we do not own. Either drop it from the spec or name a source.
+Do not ship an approximation of it — a gap check that guesses is worse than one that is absent.
+
+Same call on **page load speed** (Audit spec §2): low value against an AI receptionist
+pitch, recommend dropping it from the spec.
+
+### WP-15 — Account record, churn signals, and the rest of the upsell rules
+
+The Client Lifecycle spec asks for an *account* record and the build only has a *sales*
+record. That gap is why three-quarters of the Upsell spec cannot be implemented.
+
+- **`billing_status` and `renewal_at` on `businesses`** (spec §4: package, start date,
+  billing status, renewal/anniversary date). Manual entry is fine — do not wire a payment
+  processor for this.
+- **The two churn signals that need them**: cancellation request, failed payment. The
+  third, reduced engagement, is built.
+- **The three upsell rules that need them**: tenure milestone, renewal approaching,
+  gone-quiet check-in. Only receptionist-only-past-tenure exists today.
+- **Offer outcome tracking** — accepted / declined / no response, per offer. Today
+  `approvals.status` records whether *we* chose to send an offer, not what the client said
+  about it, and the Planner would read the one as the other. This is a distinct field.
+- **Claude drafts the offer copy** (Upsell spec §3). It is string interpolation now. The
+  usage numbers in it are real and must stay computed, not generated — same split as the
+  audit, where Claude writes prose and never touches the arithmetic.
+- **Average time-in-stage**, for the Planner's Cycle Review. Per-card `days_in_stage`
+  exists; the stage-to-stage averages do not.
 
 ---
 
