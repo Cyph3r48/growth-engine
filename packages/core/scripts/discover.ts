@@ -76,7 +76,7 @@ async function main(): Promise<void> {
 
   console.log(
     `\n${result.qualified.length} qualified · ${result.rejected.length} rejected · ` +
-      `${result.leads.length - result.qualified.length - result.rejected.length} left for a human glance`,
+      `${result.borderline.length} borderline, queued for a human glance`,
   );
   for (const warning of result.warnings) console.log(`\n! ${warning}`);
 }

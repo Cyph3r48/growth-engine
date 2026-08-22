@@ -314,9 +314,18 @@ after.
 
 - **Consume `regularOpeningHours` or drop it from the field mask.** It is requested on
   every Details call and read nowhere. Paying for a field we ignore breaks the cost rule in
-  CLAUDE.md. Consuming it is the better fix: a review's timestamp falling outside the hours
-  Google publishes for that business is stronger evidence of an after-hours gap than the
-  regex over review text that currently decides it alone.
+  CLAUDE.md.
+
+  *(Corrected during the build.* The first draft of this said hours would strengthen the
+  after-hours inference by checking whether a review's timestamp fell outside them. That is
+  wrong: a review's publish time is when someone sat down to write it, not when they
+  called — someone who got voicemail at 9pm may well post about it at lunchtime the next
+  day. Inferring call time from post time reads as rigour and is guesswork.
+
+  What hours are actually for is **stopping a claim the audit cannot support.** "There's no
+  after-hours call handling in place" said to a business whose listing reads *Open 24
+  hours* is false, the owner knows it in three seconds, and every other finding in the
+  video is now suspect.*)
 - **Detect online booking.** `online_booking` is a declared `gap_types` entry on the seeded
   `hvac` row, so the audit may name a gap it cannot observe. Same shape as the existing
   chat-widget check, same file: look for Calendly, Acuity, Square Appointments, Booksy,

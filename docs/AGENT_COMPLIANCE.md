@@ -1,5 +1,10 @@
 # Agent specs vs. what is built
 
+**WP-14 closed the four defects below on 2026-08-21** — opening hours, online booking,
+borderline leads, and the stage-order error in two specs. They are left described here
+rather than deleted, because the reasoning is what stops them coming back. Everything
+still marked *Gap* is open and lives in WP-15 or a later WP.
+
 Audit date **2026-08-21**, against the seven specs in `Growth_Engine_Build/Agents/`
 (outside the repo). Read with `MEMORY.md` — that says what exists, this says whether what
 exists matches what was asked for.
@@ -33,7 +38,7 @@ the disqualifying veto on rating quality (the spec asks that a business with rec
 star complaints be caught; a 20% weighted deduction let one qualify at 77, so it became a
 veto).
 
-**Gap — borderline leads are dropped on the floor.** `discovery.ts:194` leaves anything
+**~~Gap~~ — fixed in WP-14. Borderline leads are dropped on the floor.** `discovery.ts:194` leaves anything
 between `reject_floor` and `qualify_threshold` at `discovered` with the comment *"borderline,
 worth a human glance"*. Nothing ever asks for that glance: `borderline_lead` exists in
 `APPROVAL_KINDS` and is created nowhere. Those leads sit at `discovered` forever. The
@@ -61,7 +66,7 @@ The spec's §3 gap checklist has five items. Three are checked:
 | **Online booking** | **not detected** |
 | **Review response rate** | **not obtainable — see below** |
 
-**Gap — `online_booking` is a declared gap type with no detector.** The seeded `hvac` row
+**~~Gap~~ — fixed in WP-14. `online_booking` was a declared gap type with no detector.** The seeded `hvac` row
 lists it in `gap_types`, so the audit is allowed to name a gap it has no way to observe.
 Detecting it is a website scan for the usual booking widgets (Calendly, Acuity, Square
 Appointments, Booksy, Vagaro, Mindbody, Boulevard) — the same shape as the existing chat
@@ -74,7 +79,7 @@ be read for a business we do not own. This is a spec item that the chosen data s
 cannot satisfy — it needs dropping from the spec, or a different source, not a fake
 implementation.
 
-**Defect — we pay for opening hours and never read them.** `regularOpeningHours` is in the
+**~~Defect~~ — fixed in WP-14. We paid for opening hours and never read them.** `regularOpeningHours` is in the
 Details field mask (`places.ts:43`) and is consumed nowhere in the codebase. `afterHours` is
 decided purely by a regex over review text (`findings.ts:141`). This breaks the repo's own
 rule — *"Always use a field mask limited to what the scorer and audit actually consume"* —
@@ -83,7 +88,7 @@ weaker evidence than that review's timestamp falling outside the hours Google pu
 that business. Either consume it or drop it from the mask; paying for it and ignoring it is
 the one option that is wrong either way.
 
-**Minor — page load speed** (spec §2) is not measured. Low value against an AI receptionist
+**Still open — page load speed** (spec §2) is not measured. Low value against an AI receptionist
 pitch; recommend dropping it from the spec rather than building it.
 
 ---
@@ -144,7 +149,7 @@ in a dashboard. This depends on the MCP server (WP-10).
 **Gap — average time-in-stage** is not computed. Per-card `days_in_stage` exists; the
 spec's stage-to-stage averages for the Planner do not.
 
-**Doc defect — the stage order in the spec is wrong.** Both this spec and the VISION list
+**~~Doc defect~~ — corrected in WP-14. The stage order in the spec was wrong.** Both this spec and the VISION list
 `Discovered → Qualified → Outreached → Audited → Engaged`. The Audit Agent spec's whole
 premise is that the audit video *is* the first outreach touch, which makes `audited` come
 before `outreached` — which is what `BUILD_SPEC` §3.2 and the code do. The two agent specs

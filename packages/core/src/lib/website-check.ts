@@ -45,6 +45,34 @@ const CHAT_SIGNATURES: Record<string, RegExp> = {
 const VIEWPORT = /<meta[^>]+name\s*=\s*["']?viewport["']?/i;
 
 /**
+ * Online booking. `online_booking` is a declared gap type on the seeded hvac row, so
+ * without this the audit was allowed to name a gap it had no way to observe.
+ *
+ * Med spa needs it more than HVAC: most already run Boulevard, Mindbody or Vagaro, so
+ * "no online booking" usually comes back absent there — which is the point. Detecting a
+ * booking system is what stops us pitching one to somebody who has it.
+ */
+const BOOKING_SIGNATURES: Record<string, RegExp> = {
+  calendly: /calendly\.com|assets\.calendly\.com/i,
+  acuity: /acuityscheduling\.com|squarespacescheduling\.com/i,
+  square: /squareup\.com\/appointments|square\.site\/book/i,
+  booksy: /booksy\.com/i,
+  vagaro: /vagaro\.com/i,
+  mindbody: /mindbodyonline\.com|mindbody\.io/i,
+  boulevard: /joinblvd\.com|blvd\.co\/book/i,
+  setmore: /setmore\.com/i,
+  schedulicity: /schedulicity\.com/i,
+  janeapp: /janeapp\.com/i,
+  zocdoc: /zocdoc\.com/i,
+  housecallpro: /housecallpro\.com\/book|hcpbooking/i,
+  servicetitan: /servicetitan\.com\/scheduler|st-scheduler/i,
+  jobber: /getjobber\.com\/request|clienthub\.getjobber\.com/i,
+  cal_com: /cal\.com\/|app\.cal\.com/i,
+  // Generic last: a link whose text or href is plainly a booking action.
+  generic_book_link: /<a[^>]+href=["'][^"']*(book-?(online|now|appointment)|schedule-?(online|now|appointment)|request-?service)/i,
+};
+
+/**
  * Age signals. "Has a website" is a near-useless filter — in a competitive market
  * everyone has one. What matters is whether it still does any work, and a site last
  * touched in 2015 is a bigger opportunity than no site at all, because the owner
@@ -80,10 +108,21 @@ function copyrightYear(html: string): number | null {
   return years.length ? Math.max(...years) : null;
 }
 
+/** Exported for the test that proves each vendor is recognised by name. */
+export function detectBookingForTest(html: string): string[] {
+  return Object.entries(BOOKING_SIGNATURES)
+    .filter(([, pattern]) => pattern.test(html))
+    .map(([name]) => name);
+}
+
 export interface WebsiteCheckResult extends WebsiteSignal {
   url: string | null;
   status: number | null;
   detectedWidgets: string[];
+  /** Booking vendors found, by name, so the audit can say which rather than assert. */
+  bookingWidgets: string[];
+  /** They already take appointments online. Do not pitch them online booking. */
+  hasBooking: boolean;
   error: string | null;
   /** Most recent copyright year found, when the footer carries one. */
   copyrightYear: number | null;
@@ -103,6 +142,8 @@ export async function checkWebsite(url: string | null | undefined): Promise<Webs
     stale: false,
     status: null,
     detectedWidgets: [],
+    bookingWidgets: [],
+    hasBooking: false,
     error: null,
     copyrightYear: null,
     ageSignals: [],
@@ -126,6 +167,10 @@ export async function checkWebsite(url: string | null | undefined): Promise<Webs
 
     const html = await readCapped(response);
     const detectedWidgets = Object.entries(CHAT_SIGNATURES)
+      .filter(([, pattern]) => pattern.test(html))
+      .map(([name]) => name);
+
+    const bookingWidgets = Object.entries(BOOKING_SIGNATURES)
       .filter(([, pattern]) => pattern.test(html))
       .map(([name]) => name);
 
@@ -154,6 +199,8 @@ export async function checkWebsite(url: string | null | undefined): Promise<Webs
       // current site isn't enough to tell an owner their site is dated.
       stale: ageSignals.length >= 2,
       detectedWidgets,
+      bookingWidgets,
+      hasBooking: bookingWidgets.length > 0,
       copyrightYear: year,
       ageSignals,
       insecure,

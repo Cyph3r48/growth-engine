@@ -29,6 +29,7 @@ import {
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
+import { summariseHours, afterHoursClaimBlocked, UNKNOWN_HOURS } from '../src/lib/hours.js';
 import {
   BenchmarksUnverifiedError, getVertical, upsertVerticalOverride, assertBenchmarksVerified,
 } from '../src/verticals.js';
@@ -1745,6 +1746,139 @@ async function main(): Promise<void> {
       recordCallEvent({ ...event, providerCallId: randomUUID(), placeId: 'place-not-ours' }),
     );
     assert.equal(orphan, undefined);
+  });
+
+  console.log('\npublished hours');
+
+  await t('opening hours are parsed from the display text Google actually returns', async () => {
+    const nineToFive = summariseHours([
+      'Monday: 8:00 AM – 5:00 PM', 'Tuesday: 8:00 AM – 5:00 PM', 'Wednesday: 8:00 AM – 5:00 PM',
+      'Thursday: 8:00 AM – 5:00 PM', 'Friday: 8:00 AM – 5:00 PM',
+      'Saturday: Closed', 'Sunday: Closed',
+    ]);
+    assert.equal(nineToFive.published, true);
+    assert.equal(nineToFive.open24x7, false);
+    assert.equal(nineToFive.eveningCover, false);
+    assert.equal(nineToFive.weekendCover, false);
+    assert.deepEqual(nineToFive.closedDays, ['Saturday', 'Sunday']);
+
+    const alwaysOpen = summariseHours(
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+        .map((d) => `${d}: Open 24 hours`),
+    );
+    assert.equal(alwaysOpen.open24x7, true);
+    assert.equal(alwaysOpen.eveningCover, true);
+
+    // A meridiem stated once applies to both ends: "1:00 – 5:00 PM" is the afternoon.
+    const split = summariseHours(['Monday: 9:00 AM – 12:00 PM, 1:00 – 5:00 PM']);
+    assert.equal(split.days[0]!.blocks.length, 2);
+    assert.deepEqual(split.days[0]!.blocks[1], { open: 13 * 60, close: 17 * 60 });
+
+    const evening = summariseHours(['Thursday: 10:00 AM – 9:00 PM', 'Saturday: 9:00 AM – 2:00 PM']);
+    assert.equal(evening.eveningCover, true);
+    assert.equal(evening.weekendCover, true);
+
+    // Nothing published, and nothing parseable, both say nothing rather than guess.
+    assert.equal(summariseHours([]).published, false);
+    assert.equal(summariseHours(['Monday: by appointment']).published, false);
+  });
+
+  await t('a 24-hour business is never told it has an after-hours gap', async () => {
+    const alwaysOpen = summariseHours(
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+        .map((d) => `${d}: Open 24 hours`),
+    );
+    const blocked = afterHoursClaimBlocked(alwaysOpen);
+    assert.match(blocked ?? '', /Open 24 hours/);
+
+    // Six parsed days and one missing is not proof of round-the-clock cover.
+    const partial = summariseHours(
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+        .map((d) => `${d}: Open 24 hours`),
+    );
+    assert.equal(partial.open24x7, false);
+
+    // No published hours means no contradiction, so the claim stands.
+    assert.equal(afterHoursClaimBlocked(UNKNOWN_HOURS), null);
+    assert.equal(afterHoursClaimBlocked(summariseHours(['Monday: 8:00 AM – 5:00 PM'])), null);
+  });
+
+  await t('the audit drops the after-hours angle when the listing contradicts it', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+
+    // Rampart Range Air's reviews produce an after-hours finding. Give it the published
+    // hours of a business that advertises 24/7 emergency cover and the angle must go.
+    await pool.query(
+      `UPDATE businesses
+          SET score_breakdown = jsonb_set(score_breakdown, '{_hours}', $3::jsonb)
+        WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1) AND place_id = $2`,
+      [ws, 'fixture:hvac-008', JSON.stringify(summariseHours(
+        ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+          .map((d) => `${d}: Open 24 hours`),
+      ))],
+    );
+
+    const result = await services.buildAudit(ws, 'fixture:hvac-008');
+    assert.equal(result.status, 'ready');
+    // The complaints are real, so the audit still happens — only the framing changes.
+    assert.notEqual(result.findingType, 'after_hours_gap');
+    assert.ok(
+      result.warnings.some((w) => /Refused the after-hours angle/.test(w)),
+      'the override is visible in the queue, not silent',
+    );
+
+    const audit = await withWorkspace(ws, () =>
+      queryOne<{ gap_text: string; evidence: any }>(
+        `SELECT gap_text, evidence FROM audits WHERE place_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        ['fixture:hvac-008'],
+      ),
+    );
+    // The sentence a prospect hears must not contradict their own Google listing.
+    assert.doesNotMatch(audit?.gap_text ?? '', /after-hours|outside business hours/i);
+    assert.equal(audit?.evidence.after_hours, false);
+  });
+
+  await t('a business that already books online is not pitched online booking', async () => {
+    const withBooking = `<html><head><script src="https://assets.calendly.com/x.js"></script></head></html>`;
+    const withoutBooking = `<html><head><title>plain</title></head></html>`;
+
+    // Detection is by vendor name so the audit can say which, rather than assert a gap.
+    const { detectBookingForTest } = await import('../src/lib/website-check.js');
+    assert.deepEqual(detectBookingForTest(withBooking), ['calendly']);
+    assert.deepEqual(detectBookingForTest(withoutBooking), []);
+    assert.deepEqual(
+      detectBookingForTest('<a href="/book-online">Book</a>'),
+      ['generic_book_link'],
+    );
+    assert.ok(detectBookingForTest('<script src="//www.vagaro.com/w.js">').includes('vagaro'));
+  });
+
+  await t('a borderline lead is put in front of a human, once', async () => {
+    const ws = await makeWorkspace();
+
+    // Squeeze the band so the fixture set lands inside it.
+    await withWorkspace(ws, async () =>
+      upsertVerticalOverride(await workspaceIdOf(ws), {
+        slug: 'hvac',
+        qualifyThreshold: 99,
+        rejectFloor: 1,
+      }),
+    );
+
+    const run = await services.runDiscovery(ws, { vertical: 'hvac' });
+    assert.ok(run.borderline.length > 0, 'the whole batch is borderline at this threshold');
+
+    const queued = await services.listApprovals(ws, 'borderline_lead');
+    assert.equal(queued.length, run.borderline.length);
+    assert.match(String(queued[0]!.payload.question), /Worth auditing, or not\?/);
+
+    // A weekly re-run must not stack a second copy on the same business.
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const after = await services.listApprovals(ws, 'borderline_lead');
+    assert.equal(after.length, queued.length);
   });
 
   console.log('\nworkspaces');

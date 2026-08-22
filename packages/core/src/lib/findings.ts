@@ -93,6 +93,12 @@ export interface MatchedReview {
 
 export interface FindingResult {
   findingType: FindingType | null;
+  /**
+   * The type before the after-hours framing was applied. The audit falls back to this
+   * when the business's published hours contradict an after-hours claim — the
+   * complaints are still real, only the framing was wrong.
+   */
+  baseType: FindingType | null;
   /** A paraphrase of the pattern. Safe to render. */
   summary: string | null;
   matches: MatchedReview[];
@@ -107,6 +113,7 @@ const MAX_EVIDENCE_AGE_DAYS = 365;
 export function detectFinding(reviews: ReviewSample[], now = new Date()): FindingResult {
   const empty = (reason: string): FindingResult => ({
     findingType: null,
+    baseType: null,
     summary: null,
     matches: [],
     afterHours: false,
@@ -162,6 +169,7 @@ export function detectFinding(reviews: ReviewSample[], now = new Date()): Findin
 
   return {
     findingType,
+    baseType,
     summary: paraphrase(findingType, matches.length),
     matches,
     afterHours,

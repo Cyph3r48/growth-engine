@@ -8,7 +8,7 @@
  *
  * The agent reads state, does its job, writes state. It never calls another agent.
  */
-import { query, currentWorkspaceId } from '../db.js';
+import { query, queryOne, currentWorkspaceId } from '../db.js';
 import { tracked, assertBudget } from '../activities.js';
 import { filterSuppressedPlaceIds } from '../suppression.js';
 import { transitionStage, logInitialStage } from '../lifecycle.js';
@@ -19,6 +19,8 @@ import {
   SEARCH_COST_USD, DETAILS_COST_USD, COSTS_ARE_ESTIMATES, type PlaceResult,
 } from '../integrations/places.js';
 import { checkWebsite } from '../lib/website-check.js';
+import { summariseHours } from '../lib/hours.js';
+import { createApproval } from '../approvals.js';
 import { scoreLead, assertWeightsSumToOne } from '../lib/scoring.js';
 import { leadsFor } from '../lib/leads.js';
 import type { Stage } from '../schema.js';
@@ -69,6 +71,8 @@ export interface DiscoveryResult {
   leads: ScoredLead[];
   qualified: string[];
   rejected: string[];
+  /** Scored between the floor and the threshold — each has a queue item awaiting a look. */
+  borderline: string[];
   costUsd: number;
   costIsEstimated: boolean;
   warnings: string[];
@@ -174,6 +178,7 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
 
       const qualified: string[] = [];
       const rejected: string[] = [];
+      const borderline: string[] = [];
 
       for (const lead of leads) {
         if (lead.stage !== 'discovered') continue; // already further along; leave it alone
@@ -190,8 +195,11 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
             reason: `score ${lead.score} < floor ${vertical.reject_floor}`,
           });
           rejected.push(lead.placeId);
+        } else if (await queueBorderline(lead, vertical.qualify_threshold, vertical.reject_floor)) {
+          // Stays `discovered` — the score says neither yes nor no, and the scorer is
+          // reading five sampled reviews. It gets a human glance instead of a verdict.
+          borderline.push(lead.placeId);
         }
-        // Everything in between stays `discovered` — borderline, worth a human glance.
       }
 
       if (leads.length === 0) {
@@ -207,6 +215,7 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
 
       ctx.note('qualified', qualified.length);
       ctx.note('rejected', rejected.length);
+      ctx.note('borderline', borderline.length);
       ctx.note('details_calls', limiter.used());
 
       return {
@@ -219,6 +228,7 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
         leads,
         qualified,
         rejected,
+        borderline,
         costUsd: config.fixtureMode
           ? 0
           : searchCalls * SEARCH_COST_USD + limiter.used() * DETAILS_COST_USD,
@@ -279,8 +289,13 @@ async function scoreAndStore(
       ageSignals: 'ageSignals' in website ? website.ageSignals : [],
       copyrightYear: 'copyrightYear' in website ? website.copyrightYear : null,
       detectedWidgets: website.detectedWidgets,
+      hasBooking: 'hasBooking' in website ? website.hasBooking : false,
+      bookingWidgets: 'bookingWidgets' in website ? website.bookingWidgets : [],
       checkedAt: new Date().toISOString(),
     },
+    // Published opening hours. Not scored — kept because the audit must not claim an
+    // after-hours gap at a business whose listing says Open 24 hours.
+    _hours: summariseHours(place.regularOpeningHours?.weekdayDescriptions),
     _notes: notes,
   };
 
@@ -313,4 +328,47 @@ async function scoreAndStore(
   if (row.inserted) await logInitialStage(fields.placeId, 'discovery');
 
   return { placeId: fields.placeId, name: fields.name, score, breakdown, notes, stage: row.stage };
+}
+
+/**
+ * Put a borderline lead in front of a human.
+ *
+ * Before this existed these leads stayed at `discovered` behind a comment saying they
+ * were worth a glance, and nothing ever asked for one — so they accumulated silently and
+ * the run reported nothing about them. The Discovery spec asks for this explicitly, and
+ * it matters most early on while the weights are still being calibrated: the score is
+ * built from at most five sampled reviews, and the band between the floor and the
+ * threshold is exactly where that sample is least conclusive.
+ *
+ * Returns false when one is already waiting, so a weekly re-run does not stack duplicates.
+ */
+async function queueBorderline(
+  lead: ScoredLead,
+  qualifyThreshold: number,
+  rejectFloor: number,
+): Promise<boolean> {
+  const workspaceId = currentWorkspaceId();
+
+  const existing = await queryOne<{ id: string }>(
+    `SELECT id FROM approvals
+      WHERE workspace_id = $1 AND place_id = $2
+        AND kind = 'borderline_lead' AND status = 'pending'`,
+    [workspaceId, lead.placeId],
+  );
+  if (existing) return false;
+
+  await createApproval({
+    kind: 'borderline_lead',
+    placeId: lead.placeId,
+    payload: {
+      name: lead.name,
+      score: lead.score,
+      qualifyThreshold,
+      rejectFloor,
+      question: `Scored ${lead.score}, between the floor of ${rejectFloor} and the ` +
+        `qualifying threshold of ${qualifyThreshold}. Worth auditing, or not?`,
+    },
+    evidence: { breakdown: lead.breakdown, notes: lead.notes },
+  });
+  return true;
 }

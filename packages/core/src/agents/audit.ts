@@ -21,6 +21,7 @@ import { assertNotSuppressed } from '../suppression.js';
 import { getVertical, BenchmarksUnverifiedError } from '../verticals.js';
 import { createApproval } from '../approvals.js';
 import { detectFinding, containsQuotedReview, type ReviewSample } from '../lib/findings.js';
+import { summariseHours, afterHoursClaimBlocked, UNKNOWN_HOURS, type HoursSummary } from '../lib/hours.js';
 import { estimateRevenueRange } from '../lib/revenue.js';
 import { generateScript } from '../integrations/anthropic.js';
 import { getPlaceDetails } from '../integrations/places.js';
@@ -88,14 +89,33 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
         };
       }
 
-      const gapText = gapTextFor(business, vertical.gap_types);
+      // Published hours, from discovery if it stored them, otherwise from this Details
+      // call. Either way the audit must not contradict them.
+      const hours: HoursSummary =
+        (business.score_breakdown as Record<string, any>)?._hours ??
+        summariseHours(place.regularOpeningHours?.weekdayDescriptions) ??
+        UNKNOWN_HOURS;
+
+      const blocked = afterHoursClaimBlocked(hours);
+      let findingType = finding.findingType;
+
+      if (blocked && findingType === 'after_hours_gap') {
+        // The complaints are real; the after-hours framing is not supportable. Fall back
+        // to what the reviews actually said rather than dropping the audit — and say so
+        // in the queue, because a human should know the angle was overridden.
+        findingType = finding.baseType ?? 'missed_calls';
+        warnings.push(`Refused the after-hours angle: ${blocked}. Using the plain finding instead.`);
+        ctx.note('after_hours_blocked', blocked);
+      }
+
+      const gapText = gapTextFor(business, vertical.gap_types, hours);
 
       const script = await generateScript({
         businessName: business.name,
         verticalName: vertical.display_name,
         reviewCount: business.review_count,
         rating: business.rating,
-        findingType: finding.findingType,
+        findingType,
         findingSummary: finding.summary,
         gapText,
         revenueStatement: revenue.statement,
@@ -135,8 +155,10 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
 
       const evidence = {
         generator: script.generator,
-        finding_type: finding.findingType,
-        after_hours: finding.afterHours,
+        finding_type: findingType,
+        after_hours: finding.afterHours && !blocked,
+        hours,
+        after_hours_blocked: blocked,
         // Raw review text is internal review material. It never reaches a script or an email.
         matched_reviews: finding.matches,
         revenue_method: revenue.method,
@@ -152,7 +174,7 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
          VALUES ($1,$2,$3,'ready',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          RETURNING id`,
         [
-          workspaceId, placeId, vertical.slug, finding.findingType, script.findingText,
+          workspaceId, placeId, vertical.slug, findingType, script.findingText,
           vertical.gap_types, script.gapText, revenue.low, revenue.high,
           JSON.stringify(revenue.method),
           JSON.stringify({ scenes: script.scenes, props }),
@@ -169,14 +191,14 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
       });
 
       ctx.note('status', 'ready');
-      ctx.note('finding_type', finding.findingType);
+      ctx.note('finding_type', findingType);
 
       return {
         placeId,
         status: 'ready',
         auditId,
         approvalId,
-        findingType: finding.findingType,
+        findingType,
         reason: null,
         costUsd: script.costUsd,
         warnings,
@@ -206,13 +228,33 @@ async function insertInsufficient(
  * The gap sentence, from what the website check already found during discovery. Reusing
  * the stored result rather than re-fetching keeps discovery and the audit in agreement —
  * if the audit told a prospect something discovery disagreed with, the audit is wrong.
+ *
+ * Published hours are checked before any sentence that mentions being closed. The whole
+ * audit rests on having looked at *their* business; one sentence contradicting their own
+ * Google listing costs more than the audit can earn.
  */
-function gapTextFor(business: Business, gapTypes: string[]): string {
+function gapTextFor(business: Business, gapTypes: string[], hours: HoursSummary): string {
   const website = (business.score_breakdown as Record<string, any>)?._website;
+  const afterHoursBlocked = afterHoursClaimBlocked(hours) !== null;
 
   if (website && website.present === false) {
     return "there's no website capturing the people who look you up before they call";
   }
+
+  // They already take appointments online — pitching them online booking names a gap
+  // they can see they don't have.
+  if (website?.hasBooking === false && gapTypes.includes('online_booking') && !afterHoursBlocked) {
+    return "there's no way to book online, and no after-hours call handling behind it";
+  }
+
+  if (afterHoursBlocked) {
+    // Their listing says they cover the hours. The gap that remains is capture, not
+    // opening time: a phone that rings out while someone is already on the line.
+    return website?.hasChat === false
+      ? "there's nothing on the site to catch someone when the line is already busy"
+      : "there's nothing catching the callers who don't get through first time";
+  }
+
   if (website && website.hasChat === false) {
     return "there's no after-hours call handling in place, and nothing on the site to catch someone outside business hours";
   }
