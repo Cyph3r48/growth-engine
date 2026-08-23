@@ -7,7 +7,8 @@ generate a personalized video → outreach → track → upsell.
 Not a product. Internal use only. Do not add multi-tenancy, billing, or public signup.
 
 **Read `MEMORY.md` first.** It records what actually exists right now, which is much less
-than this file describes. Then `docs/BUILD_SPEC.md` for the architecture and
+than this file describes. `STATUS.md` is its one-screen summary — build status, blockers,
+what's next — and MEMORY.md wins wherever they disagree. Then `docs/BUILD_SPEC.md` for the architecture and
 `docs/BUILD_PLAN.md` for the current work package. Don't infer the architecture from the
 code — it's barely built.
 
