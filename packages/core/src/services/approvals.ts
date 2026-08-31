@@ -1,6 +1,6 @@
 import { query, withWorkspace, withTx } from '../db.js';
 import * as core from '../approvals.js';
-import { transitionStage } from '../lifecycle.js';
+import { transitionStage, InvalidTransitionError } from '../lifecycle.js';
 import { enqueue } from '../jobs.js';
 import { RENDER_CAPABILITY } from '../agents/video.js';
 import type { Approval, ApprovalKind } from '../schema.js';
@@ -53,10 +53,24 @@ export async function approveItem(
 
       if (approval.kind === 'audit' && approval.place_id) {
         await query(`UPDATE audits SET status = 'approved' WHERE id = $1`, [auditIdOf(approval, opts)]);
-        transition = await transitionStage(approval.place_id, 'audited', {
-          actor: opts.by,
-          reason: 'audit approved',
-        });
+        try {
+          transition = await transitionStage(approval.place_id, 'audited', {
+            actor: opts.by,
+            reason: 'audit approved',
+          });
+        } catch (err) {
+          // The only way here is a stale duplicate draft left over from before the
+          // agent stopped stacking them — the business was already audited. Say what
+          // the operator should do instead of dumping a transition-table error.
+          if (err instanceof InvalidTransitionError) {
+            throw new Error(
+              `${approval.place_id} is already audited — this draft is stale (a duplicate from ` +
+                `before the queue stopped stacking them). Reject it; the business stays audited ` +
+                `and the newer video is unaffected.`,
+            );
+          }
+          throw err;
+        }
 
         // Queue the render off the approved copy. Enqueuing inside this transaction is
         // deliberate: if the approval rolls back, so does the job, and no worker ever

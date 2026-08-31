@@ -20,7 +20,7 @@ async function auditOne(placeId: string, name: string): Promise<void> {
   try {
     const result = await buildAudit(WORKSPACE, placeId);
 
-    if (result.status === 'insufficient_evidence') {
+    if (result.status !== 'ready') {
       console.log(`  skip  ${name}`);
       console.log(`        ${result.reason}`);
       return;

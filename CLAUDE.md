@@ -4,7 +4,7 @@ Internal multi-agent system for Growth Engine (AI receptionist / chatbot agency,
 Runs the client lifecycle end to end: find local businesses → audit them from public signals →
 generate a personalized video → outreach → track → upsell.
 
-Not a product. Internal use only. Do not add multi-tenancy, billing, or public signup.
+Subject to Change: Not a product. Internal use only. Do not add multi-tenancy, billing, or public signup.
 
 **Read `MEMORY.md` first.** It records what actually exists right now, which is much less
 than this file describes. `STATUS.md` is its one-screen summary — build status, blockers,

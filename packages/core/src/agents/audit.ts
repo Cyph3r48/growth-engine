@@ -29,7 +29,7 @@ import type { Business } from '../schema.js';
 
 export interface AuditResult {
   placeId: string;
-  status: 'ready' | 'insufficient_evidence';
+  status: 'ready' | 'insufficient_evidence' | 'skipped';
   auditId: string | null;
   approvalId: string | null;
   findingType: string | null;
@@ -55,6 +55,29 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
       `${placeId} is at stage "${business.stage}". Audits are built from "qualified" — ` +
         `run discovery first, or move it on the board.`,
     );
+  }
+
+  // One draft per business, ever. `audit --all` re-runs against everything still at
+  // `qualified`, and without this check it stacked a new pending approval on every run —
+  // the operator then approving a stale duplicate hit "Illegal stage transition:
+  // audited → audited". Rejecting the pending draft is the way to ask for a rebuild.
+  const pending = await queryOne<{ id: string }>(
+    `SELECT id FROM approvals
+      WHERE workspace_id = $1 AND place_id = $2
+        AND kind = 'audit' AND status = 'pending'`,
+    [workspaceId, placeId],
+  );
+  if (pending) {
+    return {
+      placeId,
+      status: 'skipped' as const,
+      auditId: null,
+      approvalId: pending.id,
+      findingType: null,
+      reason: 'an audit draft is already waiting in the queue — reject it to rebuild',
+      costUsd: 0,
+      warnings: [],
+    };
   }
 
   const vertical = await getVertical(business.vertical);

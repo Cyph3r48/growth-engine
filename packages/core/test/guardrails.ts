@@ -541,16 +541,21 @@ async function main(): Promise<void> {
 
   await t('a run filters before it spends, and ranks what survives', async () => {
     const ws = await makeWorkspace();
+    // Counts follow whatever fixture file is in place — data/fixtures.json (the real
+    // lead list) legitimately changes them. The behaviours pinned below do not.
+    // The category search asks Places for at most 20 results, so a file with more
+    // places than that only surfaces the first 20.
+    const total = Math.min(loadFixtures('hvac').length, 20);
     const result = await services.runDiscovery(ws, { vertical: 'hvac' });
 
-    assert.equal(result.found, 10);
+    assert.equal(result.found, total);
     assert.equal(result.costUsd, 0, 'fixture mode spends nothing');
-    assert.equal(result.detailsCalls, 10);
+    assert.equal(result.detailsCalls, total);
 
     const byName = new Map(result.leads.map((l) => [l.name, l]));
     assert.equal(byName.get('Bluebird Mechanical')?.score, 0, 'the service-problem lead is vetoed');
     assert.ok(result.rejected.length >= 2, 'stale and vetoed leads are rejected, not qualified');
-    assert.ok(result.qualified.length > 0 && result.qualified.length < 10);
+    assert.ok(result.qualified.length > 0 && result.qualified.length < result.leads.length);
 
     const scores = result.leads.map((l) => l.score);
     assert.deepEqual(scores, [...scores].sort((a, b) => b - a), 'returned ranked');
@@ -563,7 +568,7 @@ async function main(): Promise<void> {
 
     const second = await services.runDiscovery(ws, { vertical: 'hvac' });
     assert.equal(second.detailsCalls, 0, 'dedupe happens before the expensive call');
-    assert.equal(second.skippedExisting, 10);
+    assert.equal(second.skippedExisting, Math.min(loadFixtures('hvac').length, 20));
   });
 
   await t('a suppressed business never reaches a Details call', async () => {
@@ -574,7 +579,7 @@ async function main(): Promise<void> {
 
     const result = await services.runDiscovery(ws, { vertical: 'hvac' });
     assert.equal(result.skippedSuppressed, 1);
-    assert.equal(result.detailsCalls, 9);
+    assert.equal(result.detailsCalls, Math.min(loadFixtures('hvac').length, 20) - 1);
     assert.ok(!result.leads.some((l) => l.placeId === 'fixture:hvac-002'));
   });
 
@@ -619,6 +624,29 @@ async function main(): Promise<void> {
     assert.equal(result.findingType, 'no_callback');
     assert.equal(result.matches.length, 1);
     assert.equal(result.matches[0]?.publishTime, when, 'evidence carries the date for the human');
+  });
+
+  await t('real-world callback phrasings are detected, and praise is still not', async () => {
+    // Verbatim phrasings a real-data test run (2026-08-30) showed the first pattern
+    // set missed.
+    const complaints = [
+      'Great service, but still waiting on that call back though.',
+      'Zahn never got back to me.',
+      'No calls were ever returned.',
+      'nobody in authority will return my calls',
+    ];
+    for (const text of complaints) {
+      const result = detectFinding([
+        { rating: 3, publishTime: new Date().toISOString(), text: { text } },
+      ]);
+      assert.equal(result.findingType, 'no_callback', `missed: "${text}"`);
+    }
+
+    const praise = detectFinding([
+      { rating: 5, publishTime: new Date().toISOString(),
+        text: { text: 'They always return my calls the same day. Wonderful company.' } },
+    ]);
+    assert.equal(praise.findingType, null, 'a five-star review praising callbacks is not a complaint');
   });
 
   await t('an after-hours complaint upgrades the finding type', async () => {
@@ -774,6 +802,25 @@ async function main(): Promise<void> {
 
     const detail = await services.getBusiness(ws, 'fixture:hvac-008');
     assert.equal(detail?.business.stage, 'qualified', 'the stage moves when a human approves');
+  });
+
+  await t('re-running the audit does not stack a second draft', async () => {
+    // `audit --all` re-runs against everything still at `qualified`. Before this guard
+    // every run minted another pending approval for the same business, and approving a
+    // stale duplicate failed on "Illegal stage transition: audited → audited".
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac' });
+    const first = await services.buildAudit(ws, 'fixture:hvac-008');
+    assert.equal(first.status, 'ready');
+
+    const second = await services.buildAudit(ws, 'fixture:hvac-008');
+    assert.equal(second.status, 'skipped', 'the second run declines to duplicate the draft');
+    assert.match(second.reason ?? '', /already waiting/);
+
+    const pending = await services.listApprovals(ws, 'audit');
+    const forThisPlace = pending.filter((a) => a.place_id === 'fixture:hvac-008');
+    assert.equal(forThisPlace.length, 1, 'exactly one draft waiting');
   });
 
   await t('a suppressed business is never audited', async () => {

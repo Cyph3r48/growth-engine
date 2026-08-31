@@ -49,6 +49,12 @@ const PATTERNS: Record<Exclude<FindingType, 'after_hours_gap'>, RegExp[]> = {
     /(did ?n'?t|did not) hear back/i,
     /no response/i,
     /left (a |several |multiple )?(voice)?mail/i,
+    // Added after a real-data test run: phrasings from actual the-target-market
+    // review/BBB text the first set missed.
+    /still waiting (for|on) .{0,20}(call ?back|follow ?up)/i,
+    /never got back to me/i,
+    /\bno (calls|messages|voicemails) (were |are )?ever (returned|answered)\b/i,
+    /(nobody|no one) [^.]{0,30}return(s)? (my|the|our) calls?\b/i,
   ],
   slow_response: [
     /took (two|three|several|multiple) calls/i,
