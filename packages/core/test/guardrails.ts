@@ -31,6 +31,7 @@ import {
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
+import { toScriptOutput, type ScriptInput } from '../src/integrations/anthropic.js';
 import { summariseHours, afterHoursClaimBlocked, UNKNOWN_HOURS } from '../src/lib/hours.js';
 import {
   BenchmarksUnverifiedError, getVertical, upsertVerticalOverride, assertBenchmarksVerified,
@@ -731,6 +732,48 @@ async function main(): Promise<void> {
     const revenueLine: string = audit.script.scenes.revenue.voiceover;
     assert.match(revenueLine, /somewhere between/, 'the range is stated as a range');
     assert.match(revenueLine, /estimate, not a guarantee/, 'and the method travels with it');
+  });
+
+  await t('model output is checked, not trusted — a missing scene is refused', async () => {
+    // toScriptOutput is the one place any provider's output becomes a script, so it is
+    // the one place to test: the revenue scene is built here (never by the model, so
+    // the range and its method cannot drift apart), and the five model-written scenes
+    // must arrive whole. A silently filled-in scene is copy nobody chose.
+    const input: ScriptInput = {
+      businessName: 'Test Co',
+      verticalName: 'HVAC',
+      reviewCount: 40,
+      rating: 4.2,
+      findingType: 'missed_calls',
+      findingSummary: 'a few recent reviews mention trouble getting a callback',
+      gapText: "there's no after-hours call handling in place",
+      revenueStatement: 'somewhere between $1 and $2 — an estimate, not a guarantee',
+      ownerName: null,
+      toneNotes: null,
+    };
+    const scene = (k: string) => ({ onScreen: k, voiceover: k });
+    const scenes = {
+      hook: scene('hook'), intro: scene('intro'), finding: scene('finding'),
+      gap: scene('gap'), close: scene('close'),
+    };
+
+    const good = toScriptOutput(
+      { findingText: 'f', gapText: 'g', ctaText: 'c', scenes }, input, 'ollama', 0, 100,
+    );
+    assert.equal(good.generator, 'ollama');
+    assert.equal(good.scenes.revenue.onScreen, 'A range, not a promise', 'the revenue scene is ours, not the model’s');
+    assert.equal(good.scenes.revenue.voiceover, input.revenueStatement, 'and the range and its method travel together');
+
+    const noClose = { ...scenes, close: undefined };
+    const err = await rejects(async () =>
+      toScriptOutput({ findingText: 'f', gapText: 'g', ctaText: 'c', scenes: noClose }, input, 'ollama', 0, 100),
+    );
+    assert.match(err.message, /close scene/);
+
+    const err2 = await rejects(async () =>
+      toScriptOutput({ gapText: 'g', ctaText: 'c', scenes }, input, 'claude', 0, 100),
+    );
+    assert.match(err2.message, /findingText/);
   });
 
   await t('a business with no usable review signal is refused, not stretched', async () => {

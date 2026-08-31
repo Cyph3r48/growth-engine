@@ -18,6 +18,8 @@ export const SETTING_KEYS = {
   ANTHROPIC_API_KEY: { secret: true, label: 'Anthropic API key' },
   ANTHROPIC_MODEL: { secret: false, label: 'Model' },
   LLM_PROVIDER: { secret: false, label: 'Provider' },
+  OLLAMA_API_KEY: { secret: true, label: 'Ollama Cloud API key' },
+  OLLAMA_MODEL: { secret: false, label: 'Ollama model' },
   GOOGLE_PLACES_API_KEY: { secret: true, label: 'Google Places API key' },
   ELEVENLABS_API_KEY: { secret: true, label: 'ElevenLabs API key' },
   ELEVENLABS_VOICE_ID: { secret: false, label: 'ElevenLabs voice' },

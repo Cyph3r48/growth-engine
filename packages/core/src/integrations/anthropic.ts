@@ -53,10 +53,10 @@ export interface ScriptOutput {
   gapText: string;
   ctaText: string;
   scenes: Record<'hook' | 'intro' | 'finding' | 'gap' | 'revenue' | 'close', SceneCopy>;
-  generator: 'claude' | 'offline-template';
+  generator: 'claude' | 'ollama' | 'offline-template';
   costUsd: number;
   tokens: number;
-  /** Set when Claude was configured but unusable — carries the API's own message. */
+  /** Set when an LLM was configured but unusable — carries the API's own message. */
   fallbackReason?: string;
 }
 
@@ -109,25 +109,42 @@ const SCHEMA = {
   additionalProperties: false,
 } as const;
 
-export async function anthropicConfigured(): Promise<boolean> {
+export async function llmConfigured(): Promise<boolean> {
+  const provider = (await getSetting('LLM_PROVIDER')) ?? 'anthropic';
+
+  // Ollama Cloud's flash tier is free and the key is an explicit opt-in, so it works
+  // from inside FIXTURE_MODE: wording five scenes for a fixture business spends
+  // nothing and sends nothing. Anthropic stays fixture-gated — it costs money, and a
+  // test run must never touch a metered API.
+  if (provider === 'ollama') return Boolean(await getSetting('OLLAMA_API_KEY'));
+
   if (config.fixtureMode) return false;
   return Boolean(await getSetting('ANTHROPIC_API_KEY'));
 }
 
 export async function generateScript(input: ScriptInput): Promise<ScriptOutput> {
-  if (!(await anthropicConfigured())) return offlineScript(input);
+  if (!(await llmConfigured())) return offlineScript(input);
+
+  const provider = (await getSetting('LLM_PROVIDER')) ?? 'anthropic';
+  if (provider !== 'anthropic' && provider !== 'ollama') {
+    throw new Error(
+      `Provider "${provider}" is configured but only "anthropic" and "ollama" are ` +
+        `implemented. The audit's whole contract — structured scene output, the paraphrase ` +
+        `rule, the refusal handling — is written against those two APIs.`,
+    );
+  }
 
   try {
-    return await generateWithClaude(input);
+    return provider === 'ollama' ? await generateWithOllama(input) : await generateWithClaude(input);
   } catch (err) {
     // A refusal is a judgement about this specific script and has to surface — falling
-    // back would quietly send copy Claude declined to write.
+    // back would quietly send copy a model declined to write.
     if (err instanceof Error && /declined to write/.test(err.message)) throw err;
 
-    // Everything else — no credit, rate limit, overload, network — is about the account
-    // or the service, not this audit. Degrade to the template with the real reason
-    // attached: a reviewable draft beats an empty queue, as long as nobody can mistake
-    // it for finished copy.
+    // Everything else — no credit, rate limit, overload, malformed output, network —
+    // is about the account or the service, not this audit. Degrade to the template with
+    // the real reason attached: a reviewable draft beats an empty queue, as long as
+    // nobody can mistake it for finished copy.
     const reason = err instanceof Error ? err.message.split('\n')[0] : String(err);
     const fallback = offlineScript(input);
     return { ...fallback, fallbackReason: reason };
@@ -135,15 +152,6 @@ export async function generateScript(input: ScriptInput): Promise<ScriptOutput> 
 }
 
 async function generateWithClaude(input: ScriptInput): Promise<ScriptOutput> {
-  const provider = (await getSetting('LLM_PROVIDER')) ?? 'anthropic';
-  if (provider !== 'anthropic') {
-    throw new Error(
-      `Provider "${provider}" is configured but only "anthropic" is implemented. ` +
-        `The audit's whole contract — structured scene output, the paraphrase rule, the ` +
-        `refusal handling — is written against the Claude API.`,
-    );
-  }
-
   const apiKey = await getSetting('ANTHROPIC_API_KEY');
   const model = (await getSetting('ANTHROPIC_MODEL')) ?? DEFAULT_MODEL;
   const client = new Anthropic({ apiKey: apiKey! });
@@ -166,10 +174,6 @@ async function generateWithClaude(input: ScriptInput): Promise<ScriptOutput> {
   const text = response.content.find((b) => b.type === 'text');
   if (!text || text.type !== 'text') throw new Error('Claude returned no text block');
 
-  const parsed = JSON.parse(text.text) as Omit<ScriptOutput, 'generator' | 'costUsd' | 'tokens' | 'scenes'> & {
-    scenes: Record<string, SceneCopy>;
-  };
-
   const usage = response.usage;
   const costUsd =
     usage.input_tokens * PRICE_PER_TOKEN.input +
@@ -177,22 +181,101 @@ async function generateWithClaude(input: ScriptInput): Promise<ScriptOutput> {
     (usage.cache_read_input_tokens ?? 0) * PRICE_PER_TOKEN.cacheRead +
     (usage.cache_creation_input_tokens ?? 0) * PRICE_PER_TOKEN.cacheWrite;
 
+  return toScriptOutput(JSON.parse(text.text), input, 'claude', costUsd, usage.input_tokens + usage.output_tokens);
+}
+
+/**
+ * Ollama Cloud, OpenAI-compatible: https://ollama.com/v1/chat/completions. No SDK —
+ * one fetch, so no new dependency and nothing hoisted toward VPS1.
+ *
+ * The flash tier is free, so there is no price map: cost is honestly 0 and tokens are
+ * still recorded, because tuning later wants to know how much a script costs in tokens
+ * even when it costs nothing in dollars.
+ */
+const OLLAMA_BASE = 'https://ollama.com/v1';
+/** Default when Settings doesn't name one. The :cloud suffix is only for the local client. */
+const DEFAULT_OLLAMA_MODEL = 'glm-5.3-flash';
+
+async function generateWithOllama(input: ScriptInput): Promise<ScriptOutput> {
+  const apiKey = await getSetting('OLLAMA_API_KEY');
+  const model = (await getSetting('OLLAMA_MODEL')) ?? DEFAULT_OLLAMA_MODEL;
+
+  const response = await fetch(`${OLLAMA_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      max_tokens: 4000,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM },
+        { role: 'user', content: userPrompt(input) },
+      ],
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Ollama Cloud ${model}: ${response.status} ${(await response.text()).slice(0, 200)}`);
+  }
+
+  const json = (await response.json()) as {
+    choices?: { message?: { content?: string } }[];
+    usage?: { total_tokens?: number };
+  };
+  const content = json.choices?.[0]?.message?.content;
+  if (!content) throw new Error('Ollama returned no message content');
+
+  // json_object keeps it parseable; toScriptOutput below checks the shape. A model
+  // that returns the wrong shape falls back to the template with this as the reason.
+  return toScriptOutput(JSON.parse(content), input, 'ollama', 0, json.usage?.total_tokens ?? 0);
+}
+
+/**
+ * The one place a model's output becomes a ScriptOutput, whatever produced it.
+ * A missing scene or field throws rather than being patched — a silently filled-in
+ * scene is copy nobody chose, and the audit's premise is that a person looked.
+ * The revenue scene is built here, never by the model: the range and its method
+ * travel together.
+ */
+export function toScriptOutput(
+  parsed: {
+    findingText?: unknown;
+    gapText?: unknown;
+    ctaText?: unknown;
+    scenes?: Record<string, unknown>;
+  },
+  input: ScriptInput,
+  generator: 'claude' | 'ollama',
+  costUsd: number,
+  tokens: number,
+): ScriptOutput {
+  for (const field of ['findingText', 'gapText', 'ctaText'] as const) {
+    if (typeof parsed[field] !== 'string') throw new Error(`model output is missing ${field}`);
+  }
+  const scenes = parsed.scenes ?? {};
+  for (const key of ['hook', 'intro', 'finding', 'gap', 'close'] as const) {
+    const scene = scenes[key] as { onScreen?: unknown; voiceover?: unknown } | undefined;
+    if (!scene || typeof scene.onScreen !== 'string' || typeof scene.voiceover !== 'string') {
+      throw new Error(`model output is missing the ${key} scene`);
+    }
+  }
+
   return {
-    findingText: parsed.findingText,
-    gapText: parsed.gapText,
-    ctaText: parsed.ctaText,
+    findingText: parsed.findingText as string,
+    gapText: parsed.gapText as string,
+    ctaText: parsed.ctaText as string,
     scenes: {
-      hook: parsed.scenes.hook!,
-      intro: parsed.scenes.intro!,
-      finding: parsed.scenes.finding!,
-      gap: parsed.scenes.gap!,
-      // Built here, never by the model — the range and its method travel together.
+      hook: scenes.hook as SceneCopy,
+      intro: scenes.intro as SceneCopy,
+      finding: scenes.finding as SceneCopy,
+      gap: scenes.gap as SceneCopy,
       revenue: revenueScene(input),
-      close: parsed.scenes.close!,
+      close: scenes.close as SceneCopy,
     },
-    generator: 'claude',
+    generator,
     costUsd,
-    tokens: usage.input_tokens + usage.output_tokens,
+    tokens,
   };
 }
 
@@ -221,6 +304,8 @@ function userPrompt(input: ScriptInput): string {
     `  close   — offer to show how it would work for them specifically. No pressure.`,
     ``,
     `onScreen is a few words on a slide. voiceover is what's spoken.`,
+    ``,
+    `Respond with a single JSON object: findingText, gapText, ctaText, and scenes with keys hook, intro, finding, gap, close — each an object of onScreen and voiceover strings. Nothing else.`,
   ].join('\n');
 }
 

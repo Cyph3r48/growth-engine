@@ -150,8 +150,8 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
       if (script.generator === 'offline-template') {
         warnings.push(
           script.fallbackReason
-            ? `Claude was unavailable, so this came from the offline template — edit it before approving. The API said: ${script.fallbackReason}`
-            : 'ANTHROPIC_API_KEY is not set — script came from the offline template. It is a draft to edit in the queue, not finished copy.',
+            ? `The LLM was unavailable, so this came from the offline template — edit it before approving. The API said: ${script.fallbackReason}`
+            : 'No LLM key is set — script came from the offline template. It is a draft to edit in the queue, not finished copy.',
         );
         ctx.note('script_fallback', script.fallbackReason ?? 'no_api_key');
       }
