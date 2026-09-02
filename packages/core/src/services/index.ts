@@ -19,6 +19,7 @@ export {
   getPipeline,
   getBusiness,
   explainScore,
+  allowedPlaceIds,
   type PipelineCard,
   type BusinessDetail,
   type ScoreExplanation,

@@ -1,7 +1,15 @@
 import { query, queryOne, withWorkspace, currentWorkspaceId } from '../db.js';
 import { getVertical } from '../verticals.js';
 import { legalTargets } from '../lifecycle.js';
+import { filterSuppressedPlaceIds } from '../suppression.js';
 import type { Business, Stage } from '../schema.js';
+
+/** Which of these place ids are NOT suppressed — the audit `--all` loop filters
+ *  its candidate list with this, so a suppressed business never reaches the
+ *  agent (buildAudit would throw SuppressedError; this keeps the run quiet). */
+export function allowedPlaceIds(workspace: string, placeIds: string[]): Promise<string[]> {
+  return withWorkspace(workspace, () => filterSuppressedPlaceIds(placeIds));
+}
 
 /** Days in one stage before a lead is flagged as going cold on the board. */
 const STALE_DAYS = 14;

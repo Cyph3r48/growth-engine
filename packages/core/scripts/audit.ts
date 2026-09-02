@@ -7,7 +7,7 @@
  *
  * Every audit lands in the approval queue. Nothing here sends anything.
  */
-import { buildAudit, getPipeline, shutdown } from '@growth-engine/core/services';
+import { allowedPlaceIds, buildAudit, getPipeline, shutdown } from '@growth-engine/core/services';
 
 const WORKSPACE = process.env.WORKSPACE ?? 'workspace';
 
@@ -56,13 +56,17 @@ async function main(): Promise<void> {
   }
 
   const qualified = (await getPipeline(WORKSPACE, { stage: 'qualified' })).slice(0, limit);
-  if (qualified.length === 0) {
+  // Suppressed businesses are filtered before the loop — rejecting them is a human
+  // action, but they must not mint drafts or print FAIL noise on every --all run.
+  const allowed = new Set(await allowedPlaceIds(WORKSPACE, qualified.map((c) => c.place_id)));
+  const auditable = qualified.filter((c) => allowed.has(c.place_id));
+  if (auditable.length === 0) {
     console.log('No qualified leads. Run `npm run discover <vertical>` first.');
     return;
   }
 
-  console.log(`Auditing ${qualified.length} qualified lead(s)\n`);
-  for (const card of qualified) await auditOne(card.place_id, card.name);
+  console.log(`Auditing ${auditable.length} qualified lead(s)\n`);
+  for (const card of auditable) await auditOne(card.place_id, card.name);
 
   console.log(`\nEverything above is in the approval queue: npm run pipeline -- --queue`);
 }
