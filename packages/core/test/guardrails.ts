@@ -544,10 +544,10 @@ async function main(): Promise<void> {
     const ws = await makeWorkspace();
     // Counts follow whatever fixture file is in place — data/fixtures.json (the real
     // lead list) legitimately changes them. The behaviours pinned below do not.
-    // The category search asks Places for at most 20 results, so a file with more
-    // places than that only surfaces the first 20.
-    const total = Math.min(loadFixtures('hvac').length, 20);
-    const result = await services.runDiscovery(ws, { vertical: 'hvac' });
+    // Tests search the whole fixture file via the maxResults passthrough; production
+    // defaults to 20, so a real run sees the real entries that are ordered first.
+    const total = loadFixtures('hvac').length;
+    const result = await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
 
     assert.equal(result.found, total);
     assert.equal(result.costUsd, 0, 'fixture mode spends nothing');
@@ -564,12 +564,12 @@ async function main(): Promise<void> {
 
   await t('a second run spends nothing on businesses it already scored', async () => {
     const ws = await makeWorkspace();
-    const first = await services.runDiscovery(ws, { vertical: 'hvac' });
+    const first = await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     assert.ok(first.detailsCalls > 0);
 
-    const second = await services.runDiscovery(ws, { vertical: 'hvac' });
+    const second = await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     assert.equal(second.detailsCalls, 0, 'dedupe happens before the expensive call');
-    assert.equal(second.skippedExisting, Math.min(loadFixtures('hvac').length, 20));
+    assert.equal(second.skippedExisting, loadFixtures('hvac').length);
   });
 
   await t('a suppressed business never reaches a Details call', async () => {
@@ -578,15 +578,15 @@ async function main(): Promise<void> {
       addSuppression({ placeId: 'fixture:hvac-002', reason: 'existing_client' }),
     );
 
-    const result = await services.runDiscovery(ws, { vertical: 'hvac' });
+    const result = await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     assert.equal(result.skippedSuppressed, 1);
-    assert.equal(result.detailsCalls, Math.min(loadFixtures('hvac').length, 20) - 1);
+    assert.equal(result.detailsCalls, loadFixtures('hvac').length - 1);
     assert.ok(!result.leads.some((l) => l.placeId === 'fixture:hvac-002'));
   });
 
   await t('every run writes one activities row with its cost', async () => {
     const ws = await makeWorkspace();
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
 
     const rows = await withWorkspace(ws, () =>
       query<{ agent: string; action: string; status: string; payload: any }>(
@@ -715,7 +715,7 @@ async function main(): Promise<void> {
   await t('a verified vertical produces a range with its method attached', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
 
     const result = await services.buildAudit(ws, 'fixture:hvac-008');
     assert.equal(result.status, 'ready');
@@ -779,7 +779,7 @@ async function main(): Promise<void> {
   await t('a business with no usable review signal is refused, not stretched', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
 
     // Pikes Peak already answers at 11pm and runs online booking — nothing to tell them.
     const result = await services.buildAudit(ws, 'fixture:hvac-004');
@@ -791,7 +791,7 @@ async function main(): Promise<void> {
   await t('the audit never quotes a review, and carries the evidence anyway', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const result = await services.buildAudit(ws, 'fixture:hvac-008');
 
     const audit = await withWorkspace(ws, () =>
@@ -811,7 +811,7 @@ async function main(): Promise<void> {
   await t('the script satisfies the AuditVideoProps contract', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const result = await services.buildAudit(ws, 'fixture:hvac-008');
 
     const audit = await withWorkspace(ws, () =>
@@ -840,7 +840,7 @@ async function main(): Promise<void> {
   await t('building an audit does not move the business to audited', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     await services.buildAudit(ws, 'fixture:hvac-008');
 
     const detail = await services.getBusiness(ws, 'fixture:hvac-008');
@@ -853,7 +853,7 @@ async function main(): Promise<void> {
     // stale duplicate failed on "Illegal stage transition: audited → audited".
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const first = await services.buildAudit(ws, 'fixture:hvac-008');
     assert.equal(first.status, 'ready');
 
@@ -869,7 +869,7 @@ async function main(): Promise<void> {
   await t('a suppressed business is never audited', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     await withWorkspace(ws, () =>
       addSuppression({ placeId: 'fixture:hvac-008', reason: 'existing_client' }),
     );
@@ -882,7 +882,7 @@ async function main(): Promise<void> {
   await t('approving an audit is what moves the business to audited', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const audit = await services.buildAudit(ws, 'fixture:hvac-008');
 
     const before = await services.getBusiness(ws, 'fixture:hvac-008');
@@ -903,7 +903,7 @@ async function main(): Promise<void> {
   await t('rejecting leaves the business where it was, so the audit can be rebuilt', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const audit = await services.buildAudit(ws, 'fixture:hvac-008');
 
     const decision = await services.rejectItem(ws, audit.approvalId!, {
@@ -924,7 +924,7 @@ async function main(): Promise<void> {
   await t('an edited script is what gets stored, not the agent draft', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const audit = await services.buildAudit(ws, 'fixture:hvac-008');
 
     const original = await services.getApproval(ws, audit.approvalId!);
@@ -951,7 +951,7 @@ async function main(): Promise<void> {
   await t('a decided item cannot be decided again', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const audit = await services.buildAudit(ws, 'fixture:hvac-008');
 
     await services.approveItem(ws, audit.approvalId!, { by: 'human' });
@@ -1240,7 +1240,7 @@ async function main(): Promise<void> {
     });
     // The guard is at load, where a bad row can still be caught before it silently
     // rescales every score in that market.
-    await rejects(() => services.runDiscovery(ws, { vertical: 'hvac' }), Error);
+    await rejects(() => services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length }), Error);
   });
 
   await t('a tuned market inherits researched benchmarks it never copied', async () => {
@@ -1904,7 +1904,7 @@ async function main(): Promise<void> {
     const ws = await makeWorkspace();
     await verifyForTest(ws);
 
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
 
     // Rampart Range Air's reviews produce an after-hours finding. Give it the published
     // hours of a business that advertises 24/7 emergency cover and the angle must go.
@@ -1965,7 +1965,7 @@ async function main(): Promise<void> {
       }),
     );
 
-    const run = await services.runDiscovery(ws, { vertical: 'hvac' });
+    const run = await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     assert.ok(run.borderline.length > 0, 'the whole batch is borderline at this threshold');
 
     const queued = await services.listApprovals(ws, 'borderline_lead');
@@ -1973,7 +1973,7 @@ async function main(): Promise<void> {
     assert.match(String(queued[0]!.payload.question), /Worth auditing, or not\?/);
 
     // A weekly re-run must not stack a second copy on the same business.
-    await services.runDiscovery(ws, { vertical: 'hvac' });
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
     const after = await services.listApprovals(ws, 'borderline_lead');
     assert.equal(after.length, queued.length);
   });

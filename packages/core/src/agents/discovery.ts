@@ -43,6 +43,8 @@ export interface DiscoveryInput {
   vertical: string;
   city?: string;
   radiusMeters?: number;
+  /** Cap on the category search. Default 20 — production parity; tests may pass more. */
+  maxResults?: number;
   targetCount?: number;
   /**
    * Resolve the hand-researched names in data/leads.json instead of searching the
@@ -136,7 +138,7 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
           vertical: vertical.slug,
           textQuery: `${vertical.display_name} in ${city}`,
           radiusMeters: input.radiusMeters ?? DEFAULT_RADIUS_M,
-          maxResults: 20,
+          maxResults: input.maxResults ?? 20,
         });
         searchCalls++;
         if (!config.fixtureMode) ctx.cost(SEARCH_COST_USD);
@@ -154,7 +156,9 @@ export async function runDiscovery(input: DiscoveryInput): Promise<DiscoveryResu
       const skippedExisting = recentlyScored.size;
 
       // --- now spend --------------------------------------------------------------
-      const limiter = makeDetailsLimiter(DETAILS_PER_RUN);
+      // The per-run cap guards paid Details calls; fixture-mode details are free, so
+      // a $0 run processes its whole candidate set instead of leaving a false partial.
+      const limiter = makeDetailsLimiter(config.fixtureMode ? Infinity : DETAILS_PER_RUN);
       const leads: ScoredLead[] = [];
       let detailsLimitHit = false;
 

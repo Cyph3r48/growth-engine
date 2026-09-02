@@ -88,3 +88,6 @@ CLAUDE.local.md
 
 # --- dashboard build output --------------------------------------------------
 packages/dashboard/dist/
+# Session-scoped coordination file and local backups - not repo state.
+TASKS.md
+*.bak

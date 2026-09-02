@@ -13,8 +13,11 @@ import { useEffect, useState } from 'react';
 import { api, type SettingStatus } from './api';
 import { c, font, glass, eyebrow, displayTitle } from './theme';
 
-/** Only Anthropic is implemented — the audit's whole contract is written against it. */
-const PROVIDERS = [{ value: 'anthropic', label: 'Anthropic', ready: true }];
+/** Ollama Cloud's flash tier is free — its key is the explicit opt-in for model copy. */
+const PROVIDERS = [
+  { value: 'anthropic', label: 'Anthropic', ready: true },
+  { value: 'ollama', label: 'Ollama Cloud', ready: true },
+];
 
 const MODELS = [
   { value: 'claude-opus-5', label: 'Claude Opus 5', note: 'default · best judgement on tone' },
@@ -58,6 +61,7 @@ export function Settings() {
   };
 
   const find = (key: string) => settings.find((s) => s.key === key);
+  const provider = find('LLM_PROVIDER')?.preview ?? 'anthropic';
 
   if (loading) return <p style={{ color: c.slate }}>Loading…</p>;
 
@@ -88,21 +92,32 @@ export function Settings() {
           onChange={(v) => save('LLM_PROVIDER', v)}
         />
         <p style={hint}>
-          Only Anthropic is implemented. The audit asks for structured scene output and
-          relies on refusal handling, so swapping providers isn't a config change.
+          Anthropic is fixture-gated — it costs money, so a test run never touches it.
+          Ollama Cloud's flash tier is free; setting its key is the explicit opt-in for
+          real model copy, including inside FIXTURE_MODE.
         </p>
 
-        <Choice
-          label="Model"
-          value={find('ANTHROPIC_MODEL')?.preview ?? 'claude-opus-5'}
-          options={MODELS.map((m) => ({ value: m.value, label: `${m.label} — ${m.note}` }))}
-          locked={find('ANTHROPIC_MODEL')?.source === 'env'}
-          onChange={(v) => save('ANTHROPIC_MODEL', v)}
-        />
+        {provider === 'ollama' ? (
+          <TextField
+            label="Model"
+            setting={find('OLLAMA_MODEL')}
+            placeholder="glm-5.3-flash"
+            locked={find('OLLAMA_MODEL')?.source === 'env'}
+            onSave={(v) => save('OLLAMA_MODEL', v)}
+          />
+        ) : (
+          <Choice
+            label="Model"
+            value={find('ANTHROPIC_MODEL')?.preview ?? 'claude-opus-5'}
+            options={MODELS.map((m) => ({ value: m.value, label: `${m.label} — ${m.note}` }))}
+            locked={find('ANTHROPIC_MODEL')?.source === 'env'}
+            onChange={(v) => save('ANTHROPIC_MODEL', v)}
+          />
+        )}
       </Section>
 
       <Section title="Credentials">
-        {(['ANTHROPIC_API_KEY', 'GOOGLE_PLACES_API_KEY', 'ELEVENLABS_API_KEY'] as const).map((key) => {
+        {(['OLLAMA_API_KEY', 'ANTHROPIC_API_KEY', 'GOOGLE_PLACES_API_KEY', 'ELEVENLABS_API_KEY'] as const).map((key) => {
           const s = find(key);
           if (!s) return null;
           return (
@@ -188,6 +203,69 @@ function SecretField({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function TextField({
+  label,
+  setting,
+  placeholder,
+  locked,
+  onSave,
+}: {
+  label: string;
+  setting: SettingStatus | undefined;
+  placeholder: string;
+  locked?: boolean;
+  onSave: (value: string) => void;
+}) {
+  const [value, setValue] = useState('');
+
+  if (locked)
+    return (
+      <p style={{ ...hint, margin: 0 }}>
+        Set in <code style={mono}>.env</code>, which always wins.
+      </p>
+    );
+
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 7 }}>
+        <span style={{ fontSize: 13.5 }}>{label}</span>
+        {setting && (
+          <span style={{ fontFamily: font.mono, fontSize: 11, color: c.slate }}>
+            {setting.source === 'unset'
+              ? `default: ${placeholder}`
+              : `${setting.preview} · from ${setting.source === 'env' ? '.env' : 'settings'}`}
+          </span>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && value.trim()) {
+              onSave(value.trim());
+              setValue('');
+            }
+          }}
+          style={{ ...field, flex: 1 }}
+          aria-label={label}
+        />
+        <button
+          disabled={!value.trim()}
+          onClick={() => {
+            onSave(value.trim());
+            setValue('');
+          }}
+          style={{ ...button, opacity: value.trim() ? 1 : 0.4 }}
+        >
+          Save
+        </button>
+      </div>
     </div>
   );
 }
