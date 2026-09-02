@@ -49,6 +49,8 @@ data/*.json
 # from Leads/*.md on whichever box actually has them.
 Leads/
 data/leads.json
+data/fixtures*.json
+data/staging-leads.json
 *.csv
 !*.example.csv
 *.sqlite
