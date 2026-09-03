@@ -31,7 +31,7 @@ import {
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
-import { toScriptOutput, type ScriptInput } from '../src/integrations/anthropic.js';
+import { generateScript, toScriptOutput, type ScriptInput } from '../src/integrations/anthropic.js';
 import { summariseHours, afterHoursClaimBlocked, UNKNOWN_HOURS } from '../src/lib/hours.js';
 import {
   BenchmarksUnverifiedError, getVertical, upsertVerticalOverride, assertBenchmarksVerified,
@@ -774,6 +774,86 @@ async function main(): Promise<void> {
       toScriptOutput({ gapText: 'g', ctaText: 'c', scenes }, input, 'claude', 0, 100),
     );
     assert.match(err2.message, /findingText/);
+
+    // Empty strings are the same failure: presence is not substance, and a hollow
+    // scene would carry generator: 'ollama' with no fallbackReason at all.
+    const err3 = await rejects(async () =>
+      toScriptOutput({ ...{ findingText: '   ', gapText: 'g', ctaText: 'c' }, scenes }, input, 'ollama', 0, 100),
+    );
+    assert.match(err3.message, /findingText/);
+    const err4 = await rejects(async () =>
+      toScriptOutput(
+        { findingText: 'f', gapText: 'g', ctaText: 'c', scenes: { ...scenes, hook: { onScreen: '', voiceover: 'v' } } },
+        input, 'ollama', 0, 100,
+      ),
+    );
+    assert.match(err4.message, /hook scene/);
+  });
+
+  const scriptInputFor = (): ScriptInput => ({
+    businessName: 'Test Co',
+    verticalName: 'HVAC',
+    reviewCount: 40,
+    rating: 4.2,
+    findingType: 'missed_calls',
+    findingSummary: 'a few recent reviews mention trouble getting a callback',
+    gapText: "there's no after-hours call handling in place",
+    revenueStatement: 'somewhere between $1 and $2 — an estimate, not a guarantee',
+    ownerName: null,
+    toneNotes: null,
+  });
+
+  await t('FIXTURE_MODE refuses a metered Ollama model before any call is made', async () => {
+    // OLLAMA_MODEL is free-form text; pointing it at a metered model must not let a
+    // zero-dollar test run touch a metered endpoint. The refusal happens before the
+    // fetch, so the fallback carries the reason instead of a silent spend.
+    const priorSecret = process.env.SETTINGS_SECRET;
+    process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    const ws = await makeWorkspace();
+    try {
+      await withWorkspace(ws, async () => {
+        await setSetting('LLM_PROVIDER', 'ollama');
+        await setSetting('OLLAMA_API_KEY', 'test-key');
+        await setSetting('OLLAMA_MODEL', 'glm-5.3');
+
+        const out = await generateScript(scriptInputFor());
+        assert.equal(out.generator, 'offline-template', 'must degrade, not spend');
+        assert.match(out.fallbackReason ?? '', /free tier/, 'the reason names the invariant');
+      });
+    } finally {
+      if (priorSecret === undefined) delete process.env.SETTINGS_SECRET;
+      else process.env.SETTINGS_SECRET = priorSecret;
+    }
+  });
+
+  await t('a model refusal rethrows instead of degrading to the template', async () => {
+    // json_object mode turns a refusal into prose with no JSON object in it. The
+    // refusal contract is provider-independent: it surfaces loudly, it is never
+    // relabeled as a technical failure with a parse-error reason.
+    const priorSecret = process.env.SETTINGS_SECRET;
+    process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
+    const priorFetch = globalThis.fetch;
+    const ws = await makeWorkspace();
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'I will not write a script to cold-contact anyone.' } }],
+          usage: { total_tokens: 7 },
+        }),
+      )) as typeof fetch;
+    try {
+      await withWorkspace(ws, async () => {
+        await setSetting('LLM_PROVIDER', 'ollama');
+        await setSetting('OLLAMA_API_KEY', 'test-key');
+
+        const err = await rejects(async () => generateScript(scriptInputFor()));
+        assert.match(err.message, /declined to write/, 'the refusal survives, with its text');
+      });
+    } finally {
+      globalThis.fetch = priorFetch;
+      if (priorSecret === undefined) delete process.env.SETTINGS_SECRET;
+      else process.env.SETTINGS_SECRET = priorSecret;
+    }
   });
 
   await t('a business with no usable review signal is refused, not stretched', async () => {

@@ -195,10 +195,24 @@ async function generateWithClaude(input: ScriptInput): Promise<ScriptOutput> {
 const OLLAMA_BASE = 'https://ollama.com/v1';
 /** Default when Settings doesn't name one. The :cloud suffix is only for the local client. */
 const DEFAULT_OLLAMA_MODEL = 'glm-5.3-flash';
+/**
+ * The Ollama models known to sit on the free tier. FIXTURE_MODE refuses anything else
+ * before the call: "a test run must never touch a metered API" is an invariant, and
+ * OLLAMA_MODEL is free-form text anyone can point at a metered endpoint.
+ */
+const OLLAMA_FREE_TIER = [DEFAULT_OLLAMA_MODEL];
 
 async function generateWithOllama(input: ScriptInput): Promise<ScriptOutput> {
   const apiKey = await getSetting('OLLAMA_API_KEY');
   const model = (await getSetting('OLLAMA_MODEL')) ?? DEFAULT_OLLAMA_MODEL;
+
+  if (config.fixtureMode && !OLLAMA_FREE_TIER.includes(model)) {
+    throw new Error(
+      `FIXTURE_MODE refuses the Ollama model "${model}" — only the free tier ` +
+        `(${OLLAMA_FREE_TIER.join(', ')}) may run a test. Point OLLAMA_MODEL back at ` +
+        `${DEFAULT_OLLAMA_MODEL}, or lift FIXTURE_MODE deliberately.`,
+    );
+  }
 
   const response = await fetch(`${OLLAMA_BASE}/chat/completions`, {
     method: 'POST',
@@ -226,6 +240,14 @@ async function generateWithOllama(input: ScriptInput): Promise<ScriptOutput> {
   const content = json.choices?.[0]?.message?.content;
   if (!content) throw new Error('Ollama returned no message content');
 
+  // A refusal under json_object mode arrives as prose with no JSON object in it.
+  // Loud by contract: generateScript rethrows "declined to write" instead of degrading
+  // to the template, so a model's judgement call never masquerades as a technical
+  // failure with a cryptic parse-error reason.
+  if (!content.includes('{')) {
+    throw new Error(`The model declined to write this script: ${content.slice(0, 200)}`);
+  }
+
   // json_object keeps it parseable; toScriptOutput below checks the shape. A model
   // that returns the wrong shape falls back to the template with this as the reason.
   return toScriptOutput(JSON.parse(content), input, 'ollama', 0, json.usage?.total_tokens ?? 0);
@@ -251,12 +273,19 @@ export function toScriptOutput(
   tokens: number,
 ): ScriptOutput {
   for (const field of ['findingText', 'gapText', 'ctaText'] as const) {
-    if (typeof parsed[field] !== 'string') throw new Error(`model output is missing ${field}`);
+    // Empty or whitespace-only counts as missing — a hollow field is copy nobody wrote.
+    if (typeof parsed[field] !== 'string' || !parsed[field]!.trim()) {
+      throw new Error(`model output is missing ${field}`);
+    }
   }
   const scenes = parsed.scenes ?? {};
   for (const key of ['hook', 'intro', 'finding', 'gap', 'close'] as const) {
     const scene = scenes[key] as { onScreen?: unknown; voiceover?: unknown } | undefined;
-    if (!scene || typeof scene.onScreen !== 'string' || typeof scene.voiceover !== 'string') {
+    if (
+      !scene ||
+      typeof scene.onScreen !== 'string' || !scene.onScreen.trim() ||
+      typeof scene.voiceover !== 'string' || !scene.voiceover.trim()
+    ) {
       throw new Error(`model output is missing the ${key} scene`);
     }
   }
