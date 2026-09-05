@@ -59,10 +59,16 @@ export async function approveItem(
             reason: 'audit approved',
           });
         } catch (err) {
-          // The only way here is a stale duplicate draft left over from before the
-          // agent stopped stacking them — the business was already audited. Say what
-          // the operator should do instead of dumping a transition-table error.
-          if (err instanceof InvalidTransitionError) {
+          // audited → audited is the stale-duplicate signature: a leftover pending draft
+          // on a business that was already audited. Say what the operator should do
+          // instead of dumping a transition-table error. Any other illegal transition is
+          // a stage the queue doesn't expect — rethrow the real error untouched rather
+          // than misdiagnose it as a stale duplicate.
+          if (
+            err instanceof InvalidTransitionError &&
+            err.from === 'audited' &&
+            err.to === 'audited'
+          ) {
             throw new Error(
               `${approval.place_id} is already audited — this draft is stale (a duplicate from ` +
                 `before the queue stopped stacking them). Reject it; the business stays audited ` +

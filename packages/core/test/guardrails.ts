@@ -946,6 +946,79 @@ async function main(): Promise<void> {
     assert.equal(forThisPlace.length, 1, 'exactly one draft waiting');
   });
 
+  await t('a skipped rebuild is itself a logged action, and says how long the draft sat', async () => {
+    // The skip is where a frozen draft goes invisible: nothing spends, nothing queues,
+    // and without a row the dashboard shows a queue nobody knows is stuck.
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
+    await services.buildAudit(ws, 'fixture:hvac-008');
+    const second = await services.buildAudit(ws, 'fixture:hvac-008');
+    assert.equal(second.status, 'skipped');
+    assert.match(second.reason ?? '', /already waiting/, 'the operator learns why at the CLI');
+    assert.match(second.reason ?? '', /less than a day/, 'the skip reason carries the draft age');
+
+    const rows = await withWorkspace(ws, () =>
+      query<{ status: string; payload: any }>(
+        `SELECT status, payload FROM activities
+          WHERE workspace_id = (SELECT id FROM workspaces WHERE slug = $1)
+            AND place_id = 'fixture:hvac-008' AND agent = 'audit' AND action = 'build'
+            AND payload->>'status' = 'skipped'`,
+        [ws],
+      ),
+    );
+    assert.equal(rows.length, 1, 'the skip writes its activities row (guardrail 8)');
+    assert.ok(rows[0]?.payload.pending_approval_id, 'the skip names the draft it declined to duplicate');
+  });
+
+  await t('approving a stale duplicate explains itself, and rolls back cleanly', async () => {
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
+    const audit = await services.buildAudit(ws, 'fixture:hvac-008');
+    await services.approveItem(ws, audit.approvalId!, { by: 'human' });
+
+    // Recreate the pre-7d08edd leftover this message exists for: a pending draft on a
+    // business that is already audited.
+    const wsId = await queryOne<{ id: string }>(`SELECT id FROM workspaces WHERE slug = $1`, [ws]);
+    await query(
+      `INSERT INTO approvals (workspace_id, place_id, kind, payload, evidence)
+       VALUES ($1, 'fixture:hvac-008', 'audit', $2, '{}'::jsonb)`,
+      [wsId!.id, JSON.stringify({ auditId: audit.auditId })],
+    );
+    const stale = await queryOne<{ id: string }>(
+      `SELECT id FROM approvals WHERE workspace_id = $1 AND kind = 'audit' AND status = 'pending'`,
+      [wsId!.id],
+    );
+
+    const err = await rejects(() => services.approveItem(ws, stale!.id, { by: 'human' }));
+    assert.match(err.message, /already audited/, 'the operator is told what the state is and what to do');
+
+    const fakeRow = await queryOne<{ status: string }>(`SELECT status FROM approvals WHERE id = $1`, [stale!.id]);
+    assert.equal(fakeRow?.status, 'pending', 'the failed approval rolled back');
+    const auditRow = await withWorkspace(ws, () =>
+      queryOne<{ status: string }>(`SELECT status FROM audits WHERE id = $1`, [audit.auditId]),
+    );
+    assert.equal(auditRow?.status, 'approved', 'the real audit keeps its legitimate state');
+  });
+
+  await t('an unexpected stage gets the real transition error, not the stale-duplicate story', async () => {
+    // audited → audited is the stale-duplicate signature. Any other illegal transition
+    // means a stage the queue doesn't expect, and misdiagnosing that as a stale
+    // duplicate would send the operator rejecting drafts that aren't the problem.
+    const ws = await makeWorkspace();
+    await verifyForTest(ws);
+    await services.runDiscovery(ws, { vertical: 'hvac', maxResults: loadFixtures('hvac').length });
+    const audit = await services.buildAudit(ws, 'fixture:hvac-008');
+    await withWorkspace(ws, () =>
+      query(`UPDATE businesses SET stage = 'outreached' WHERE place_id = 'fixture:hvac-008'`),
+    );
+
+    const err = await rejects(() => services.approveItem(ws, audit.approvalId!, { by: 'human' }));
+    assert.match(err.message, /Illegal stage transition: outreached → audited/);
+    assert.doesNotMatch(err.message, /already audited/, 'no stale-duplicate diagnosis for a corrupt state');
+  });
+
   await t('a suppressed business is never audited', async () => {
     const ws = await makeWorkspace();
     await verifyForTest(ws);

@@ -61,23 +61,35 @@ export async function buildAudit(placeId: string): Promise<AuditResult> {
   // `qualified`, and without this check it stacked a new pending approval on every run —
   // the operator then approving a stale duplicate hit "Illegal stage transition:
   // audited → audited". Rejecting the pending draft is the way to ask for a rebuild.
-  const pending = await queryOne<{ id: string }>(
-    `SELECT id FROM approvals
+  const pending = await queryOne<{ id: string; created_at: Date }>(
+    `SELECT id, created_at FROM approvals
       WHERE workspace_id = $1 AND place_id = $2
         AND kind = 'audit' AND status = 'pending'`,
     [workspaceId, placeId],
   );
   if (pending) {
-    return {
-      placeId,
-      status: 'skipped' as const,
-      auditId: null,
-      approvalId: pending.id,
-      findingType: null,
-      reason: 'an audit draft is already waiting in the queue — reject it to rebuild',
-      costUsd: 0,
-      warnings: [],
-    };
+    // A skip is still an agent action (guardrail 8). The reason is also the only place
+    // the operator learns a draft has gone stale — carry its age, so a month-old frozen
+    // draft announces itself at every re-run instead of sitting invisibly in the queue.
+    return tracked(
+      { agent: 'audit', action: 'build', placeId },
+      async (ctx): Promise<AuditResult> => {
+        const days = Math.floor((Date.now() - pending.created_at.getTime()) / 86_400_000);
+        const wait = days < 1 ? 'less than a day' : `${days} day${days === 1 ? '' : 's'}`;
+        ctx.note('status', 'skipped');
+        ctx.note('pending_approval_id', pending.id);
+        return {
+          placeId,
+          status: 'skipped' as const,
+          auditId: null,
+          approvalId: pending.id,
+          findingType: null,
+          reason: `an audit draft is already waiting in the queue (${wait}) — reject it to rebuild`,
+          costUsd: 0,
+          warnings: [],
+        };
+      },
+    );
   }
 
   const vertical = await getVertical(business.vertical);
