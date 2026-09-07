@@ -803,10 +803,25 @@ async function main(): Promise<void> {
     toneNotes: null,
   });
 
+  // Env wins over the database by design, so ambient OLLAMA_* (the operator's real
+  // .env) must not leak into these tests: a live key would steer the free-tier gate
+  // at a free model and reach a live endpoint mid-suite. Snapshot, clear, restore.
+  const LLM_ENV_KEYS = ['LLM_PROVIDER', 'OLLAMA_API_KEY', 'OLLAMA_MODEL'] as const;
+  const snapshotLLMEnv = (): Record<string, string | undefined> =>
+    Object.fromEntries(LLM_ENV_KEYS.map((k) => [k, process.env[k]])) as Record<string, string | undefined>;
+  const restoreLLMEnv = (prior: Record<string, string | undefined>): void => {
+    for (const k of LLM_ENV_KEYS) {
+      if (prior[k] === undefined) delete process.env[k];
+      else process.env[k] = prior[k]!;
+    }
+  };
+
   await t('FIXTURE_MODE refuses a metered Ollama model before any call is made', async () => {
     // OLLAMA_MODEL is free-form text; pointing it at a metered model must not let a
     // zero-dollar test run touch a metered endpoint. The refusal happens before the
     // fetch, so the fallback carries the reason instead of a silent spend.
+    const priorLLMEnv = snapshotLLMEnv();
+    for (const k of LLM_ENV_KEYS) delete process.env[k];
     const priorSecret = process.env.SETTINGS_SECRET;
     process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
     const ws = await makeWorkspace();
@@ -821,6 +836,7 @@ async function main(): Promise<void> {
         assert.match(out.fallbackReason ?? '', /free tier/, 'the reason names the invariant');
       });
     } finally {
+      restoreLLMEnv(priorLLMEnv);
       if (priorSecret === undefined) delete process.env.SETTINGS_SECRET;
       else process.env.SETTINGS_SECRET = priorSecret;
     }
@@ -830,6 +846,8 @@ async function main(): Promise<void> {
     // json_object mode turns a refusal into prose with no JSON object in it. The
     // refusal contract is provider-independent: it surfaces loudly, it is never
     // relabeled as a technical failure with a parse-error reason.
+    const priorLLMEnv = snapshotLLMEnv();
+    for (const k of LLM_ENV_KEYS) delete process.env[k];
     const priorSecret = process.env.SETTINGS_SECRET;
     process.env.SETTINGS_SECRET = 'test-secret-not-a-real-one';
     const priorFetch = globalThis.fetch;
@@ -851,6 +869,7 @@ async function main(): Promise<void> {
       });
     } finally {
       globalThis.fetch = priorFetch;
+      restoreLLMEnv(priorLLMEnv);
       if (priorSecret === undefined) delete process.env.SETTINGS_SECRET;
       else process.env.SETTINGS_SECRET = priorSecret;
     }
