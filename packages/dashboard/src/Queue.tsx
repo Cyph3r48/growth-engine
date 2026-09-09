@@ -52,9 +52,10 @@ export function Queue({
     'Unknown';
 
   // The public landing page is the artifact being judged — the operator should watch it
-  // exactly as a prospect would. Override with VITE_VIDEO_BASE when the domain lands.
+  // exactly as a prospect would. The web host's base URL is deployment config: set
+  // VITE_VIDEO_BASE at build time on each box (local default assumes a co-located web host).
   const VIDEO_BASE =
-    (import.meta.env.VITE_VIDEO_BASE as string | undefined) ?? 'http://redacted-tailnet-ip-2:4100';
+    (import.meta.env.VITE_VIDEO_BASE as string | undefined) ?? 'http://localhost:4100';
 
   const decide = async (action: 'approve' | 'reject') => {
     if (busy) return;

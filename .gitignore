@@ -51,6 +51,7 @@ Leads/
 data/leads.json
 data/fixtures*.json
 data/staging-leads.json
+data/*.md
 *.csv
 !*.example.csv
 *.sqlite
