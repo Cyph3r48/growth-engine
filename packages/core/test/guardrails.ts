@@ -347,22 +347,27 @@ async function main(): Promise<void> {
       );
       assert.deepEqual(rows.map((r) => r.slug), ['hvac', 'medspa']);
 
-      // hvac was researched on 2026-08-21 (db/migrations/006). medspa has not been, and
-      // must keep refusing until it is — the seed ships every vertical unverified and
-      // only research flips it.
+      // Both seeded verticals are researched now: hvac 2026-08-21 (006), medspa 2026-09-09
+      // (010 — glm-flash's research, coordinator spot-checked). The seed still ships every
+      // vertical unverified; only research flips it, and the hermetic refusal test below
+      // proves the gate on a vertical that never ships verified.
       const bySlug = Object.fromEntries(rows.map((r) => [r.slug, r]));
-      assert.equal(bySlug.medspa!.benchmarks_verified, false, 'no revenue claims until researched');
       assert.equal(bySlug.hvac!.benchmarks_verified, true);
+      assert.equal(bySlug.medspa!.benchmarks_verified, true);
 
       // Verified without a real citation is the state this whole mechanism exists to
-      // prevent, so the flag alone is not enough to assert.
-      const cited = await queryOne<{ sources: string }>(
-        `SELECT revenue_method->'sources'::text AS sources FROM verticals
-          WHERE workspace_id IS NULL AND slug = 'hvac'`,
-      );
-      const text = JSON.stringify(cited?.sources ?? '');
-      assert.ok(text.length > 400, 'hvac carries its full citations');
-      assert.doesNotMatch(text, /placeholder|todo|tbd|fixme/i);
+      // prevent, so the flag alone is not enough to assert — every researched vertical
+      // carries its full citations.
+      for (const slug of ['hvac', 'medspa']) {
+        const cited = await queryOne<{ sources: string }>(
+          `SELECT revenue_method->'sources'::text AS sources FROM verticals
+            WHERE workspace_id IS NULL AND slug = $1`,
+          [slug],
+        );
+        const text = JSON.stringify(cited?.sources ?? '');
+        assert.ok(text.length > 400, `${slug} carries its full citations`);
+        assert.doesNotMatch(text, /placeholder|todo|tbd|fixme/i);
+      }
     });
   });
 
@@ -686,14 +691,20 @@ async function main(): Promise<void> {
   await t('no revenue range while benchmarks are unverified', async () => {
     const ws = await makeWorkspace();
 
-    // medspa, not hvac: hvac's benchmarks were researched on 2026-08-21, so it is no
-    // longer the vertical that demonstrates the refusal. medspa still is, and must stay
-    // that way until someone does the same work for it.
-    const placeId = `place-medspa-${randomUUID().slice(0, 6)}`;
+    // Hermetic: the gate is demonstrated on a vertical this test creates, so it never
+    // goes stale when real research flips another seeded vertical. (hvac 08-21, medspa
+    // 09-09 — both verified now, and this test no longer depends on which is which.)
+    const slug = `testvert-${randomUUID().slice(0, 6)}`;
+    await query(
+      `INSERT INTO verticals (workspace_id, slug, display_name)
+       VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Test Vertical (unverified)')`,
+      [ws, slug],
+    );
+    const placeId = `place-${slug}`;
     await query(
       `INSERT INTO businesses (workspace_id, place_id, name, vertical, stage)
-       VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Test Med Spa', 'medspa', 'qualified')`,
-      [ws, placeId],
+       VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Test Biz', $3, 'qualified')`,
+      [ws, placeId, slug],
     );
 
     const err = await rejects(() => services.buildAudit(ws, placeId), BenchmarksUnverifiedError);
@@ -1383,23 +1394,37 @@ async function main(): Promise<void> {
 
   await t('an override inherits unverified benchmarks — tuning is not permission', async () => {
     const ws = await makeWorkspace();
-    const placeId = `place-tuned-medspa-${randomUUID().slice(0, 6)}`;
+    const placeId = `place-tuned-${randomUUID().slice(0, 6)}`;
+    // Hermetic (was medspa, which is researched now): a test-owned global vertical that
+    // never ships verified, with a tuned override on it. Fixed slug + pre-delete keeps
+    // the global row from leaking into the seed-assertion test on later runs.
+    const testSlug = 'testvert-override';
+    await query(`DELETE FROM verticals WHERE workspace_id IS NULL AND slug = $1`, [testSlug]);
+    await query(
+      `INSERT INTO verticals (workspace_id, slug, display_name)
+       VALUES (NULL, $1, 'Test Vertical (override, unverified)')`,
+      [testSlug],
+    );
 
     await withWorkspace(ws, async () => {
       const tuned = await upsertVerticalOverride(await workspaceIdOf(ws), {
-        slug: 'medspa',
+        slug: testSlug,
         qualifyThreshold: 50,
       });
       assert.equal(tuned.benchmarks_verified, false, 'retuning a market cannot unlock a dollar claim');
 
       await query(
         `INSERT INTO businesses (workspace_id, place_id, name, vertical, stage)
-         VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Tuned Med Spa', 'medspa', 'qualified')`,
-        [ws, placeId],
+         VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, 'Tuned Biz', $3, 'qualified')`,
+        [ws, placeId, testSlug],
       );
     });
 
-    await rejects(() => services.buildAudit(ws, placeId), BenchmarksUnverifiedError);
+    try {
+      await rejects(() => services.buildAudit(ws, placeId), BenchmarksUnverifiedError);
+    } finally {
+      await query(`DELETE FROM verticals WHERE slug = $1`, [testSlug]);
+    }
   });
 
   await t('an override with weights that do not sum to 1 is refused', async () => {
