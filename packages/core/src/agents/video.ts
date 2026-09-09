@@ -17,10 +17,10 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { query, queryOne, currentWorkspaceId } from '../db.js';
@@ -30,6 +30,15 @@ import { createApproval } from '../approvals.js';
 import { extractPoster, probeDurationSeconds } from '../lib/media.js';
 
 const VIDEO_DIR = fileURLToPath(new URL('../../../video/', import.meta.url));
+
+/**
+ * Where finished renders live. The Remotion project renders into `video/out`, but that
+ * path is repo-relative and only exists on the render box — while `videos.url` is read
+ * by whichever box runs `packages/web`. Deployments set VIDEOS_OUT_DIR to a canonical
+ * data directory that exists at the same path on the render box and the web host
+ * (synced between them); unset, behaviour is unchanged and the file stays in `out`.
+ */
+const VIDEOS_OUT_DIR = process.env.VIDEOS_OUT_DIR ?? join(VIDEO_DIR, 'out');
 
 /** The capability a worker must advertise before it may claim a render. */
 export const RENDER_CAPABILITY = 'render';
@@ -130,7 +139,7 @@ export async function renderVideo(input: RenderVideoInput): Promise<RenderVideoR
 
       // Neither of these is worth failing a finished render over.
       const durationS = await probeDurationSeconds(rendered.out);
-      const posterPath = await extractPoster(
+      let posterPath = await extractPoster(
         rendered.out,
         rendered.out.replace(/\.mp4$/, '.jpg'),
       );
@@ -138,11 +147,26 @@ export async function renderVideo(input: RenderVideoInput): Promise<RenderVideoR
         warnings.push('No poster frame — ffmpeg is not available on this box.');
       }
 
+      // Canonical home for finished files: same path on the render box and the web
+      // host. Rendering still happens inside the repo's video project; only the
+      // finished artefacts move, so the DB never records a path that exists on one box.
+      let videoUrl = rendered.out;
+      if (VIDEOS_OUT_DIR !== dirname(rendered.out)) {
+        await mkdir(VIDEOS_OUT_DIR, { recursive: true });
+        videoUrl = join(VIDEOS_OUT_DIR, basename(rendered.out));
+        await rename(rendered.out, videoUrl);
+        if (posterPath) {
+          const canonicalPoster = join(VIDEOS_OUT_DIR, basename(posterPath));
+          await rename(posterPath, canonicalPoster);
+          posterPath = canonicalPoster;
+        }
+      }
+
       await query(
         `UPDATE videos SET status = 'rendered', url = $2, token = $3, rendered_at = now(),
                            cost_usd = 0, duration_s = $4, poster_url = $5
           WHERE id = $1`,
-        [videoId, rendered.out, token, durationS, posterPath],
+        [videoId, videoUrl, token, durationS, posterPath],
       );
 
       const approvalId = await createApproval({
