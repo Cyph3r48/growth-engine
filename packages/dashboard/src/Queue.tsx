@@ -40,10 +40,21 @@ export function Queue({
   const evidence = approval.evidence;
   const topReview = evidence.matched_reviews?.[0];
   // Audit payloads carry the name under props.businessName; borderline payloads put it at
-  // the top level. Both must show a name — deciding on `fixture:hvac-113` is deciding blind.
+  // the top level. Video approvals carry neither — the business record does. Deciding on
+  // `fixture:hvac-113` is deciding blind; every kind must show a real name.
   const borderline = approval.kind === 'borderline_lead';
+  const videoItem = approval.kind === 'audit_video';
   const title =
-    (props.businessName as string) ?? (original.name as string) ?? approval.place_id ?? 'Unknown';
+    (props.businessName as string) ??
+    (original.name as string) ??
+    business?.name ??
+    approval.place_id ??
+    'Unknown';
+
+  // The public landing page is the artifact being judged — the operator should watch it
+  // exactly as a prospect would. Override with VITE_VIDEO_BASE when the domain lands.
+  const VIDEO_BASE =
+    (import.meta.env.VITE_VIDEO_BASE as string | undefined) ?? 'http://redacted-tailnet-ip-2:4100';
 
   const decide = async (action: 'approve' | 'reject') => {
     if (busy) return;
@@ -174,6 +185,45 @@ export function Queue({
             <p style={{ margin: '12px 0 0', fontFamily: font.mono, fontSize: 11.5, color: c.slate }}>
               score {String(original.score)} · auto-rejected below {String(original.rejectFloor)} ·
               auto-qualified at {String(original.qualifyThreshold)}
+            </p>
+          </div>
+        ) : videoItem ? (
+          <div style={{ marginTop: 24, paddingTop: 20, borderTop: `1px solid ${c.hairline}` }}>
+            <span style={eyebrow}>The rendered video</span>
+            <p style={{ margin: '10px 0 0', fontSize: 15, lineHeight: 1.55, textWrap: 'pretty' }}>
+              Watch the landing page exactly as a prospect would see it, then come back and
+              decide.
+            </p>
+            <p style={{ margin: '14px 0 0' }}>
+              <a
+                href={`${VIDEO_BASE}/a/${String(original.token)}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  display: 'inline-block',
+                  padding: '10px 16px',
+                  borderRadius: 9,
+                  background: c.violet,
+                  color: '#fff',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  textDecoration: 'none',
+                }}
+              >
+                ▶ Watch the landing page ↗
+              </a>
+            </p>
+            <p
+              style={{
+                margin: '12px 0 0',
+                fontFamily: font.mono,
+                fontSize: 11.5,
+                color: c.slate,
+                wordBreak: 'break-all',
+              }}
+            >
+              {Math.round(Number(original.durationS ?? 0))}s · {original.silent ? 'SILENT — no narration' : 'narrated'} ·
+              token {String(original.token)}
             </p>
           </div>
         ) : (
@@ -344,7 +394,13 @@ export function Queue({
             {edited ? 'Approve with edits' : 'Approve'}
           </button>
           <p style={{ margin: '10px 0 0', fontSize: 11.5, color: c.slate, textAlign: 'center' }}>
-            {borderline ? (
+            {videoItem ? (
+              <>
+                Approve if the video is fit for a prospect to see. It still sends nothing —
+                sending arrives with WP-9. Reject if it needs a re-render (a reason is the
+                re-render note).
+              </>
+            ) : borderline ? (
               <>
                 Records your judgment — the business stays <span style={{ fontFamily: font.mono }}>discovered</span>.
                 Drag it to <span style={{ fontFamily: font.mono }}>qualified</span> on the Pipeline board if you

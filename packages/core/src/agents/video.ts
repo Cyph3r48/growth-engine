@@ -173,7 +173,7 @@ export async function renderVideo(input: RenderVideoInput): Promise<RenderVideoR
         kind: 'audit_video',
         placeId,
         payload: {
-          videoId, auditId, path: rendered.out, silent: rendered.silent,
+          videoId, auditId, path: videoUrl, silent: rendered.silent,
           token, durationS, posterPath, warnings,
         },
         evidence: { rendered_from_approval: input.approvalId, props },
@@ -182,7 +182,7 @@ export async function renderVideo(input: RenderVideoInput): Promise<RenderVideoR
       ctx.note('video_id', videoId);
 
       return {
-        placeId, videoId, path: rendered.out, silent: rendered.silent,
+        placeId, videoId, path: videoUrl, silent: rendered.silent,
         token, durationS, posterPath, approvalId, warnings,
       };
     },
