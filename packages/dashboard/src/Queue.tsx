@@ -39,6 +39,11 @@ export function Queue({
   const props = (original.props ?? {}) as Record<string, unknown>;
   const evidence = approval.evidence;
   const topReview = evidence.matched_reviews?.[0];
+  // Audit payloads carry the name under props.businessName; borderline payloads put it at
+  // the top level. Both must show a name — deciding on `fixture:hvac-113` is deciding blind.
+  const borderline = approval.kind === 'borderline_lead';
+  const title =
+    (props.businessName as string) ?? (original.name as string) ?? approval.place_id ?? 'Unknown';
 
   const decide = async (action: 'approve' | 'reject') => {
     if (busy) return;
@@ -120,12 +125,15 @@ export function Queue({
                 {approval.kind}
               </span>
               <span style={{ fontFamily: font.mono, fontSize: 11, color: c.slate }}>
-                {evidence.finding_type ?? '—'}
+                {borderline ? `score ${String(original.score)}/100` : (evidence.finding_type ?? '—')}
+              </span>
+              <span style={{ fontFamily: font.mono, fontSize: 10, color: c.slate, opacity: 0.65 }}>
+                {approval.place_id}
               </span>
             </div>
 
             <h2 style={{ ...displayTitle, margin: 0, fontWeight: 500, fontSize: 24 }}>
-              {(props.businessName as string) ?? approval.place_id}
+              {title}
             </h2>
             <p style={{ margin: '7px 0 0', fontSize: 13, color: c.slate }}>
               {[
@@ -144,12 +152,31 @@ export function Queue({
         </div>
 
         <div style={{ marginTop: 24, paddingTop: 20, borderTop: `1px solid ${c.hairline}` }}>
-          <span style={eyebrow}>The finding</span>
+          <span style={eyebrow}>{borderline ? 'The question' : 'The finding'}</span>
           <p style={{ margin: '10px 0 0', fontSize: 18, lineHeight: 1.45, textWrap: 'pretty' }}>
-            {(props.findingText as string) ?? '—'}
+            {borderline
+              ? ((original.question as string) ?? '—')
+              : ((props.findingText as string) ?? '—')}
           </p>
         </div>
 
+        {borderline ? (
+          <div style={{ marginTop: 24, paddingTop: 20, borderTop: `1px solid ${c.hairline}` }}>
+            <span style={eyebrow}>Why it's borderline</span>
+            {(((evidence.notes as string[] | undefined) ?? [])).map((note) => (
+              <p
+                key={note}
+                style={{ margin: '10px 0 0', fontSize: 15, lineHeight: 1.55, textWrap: 'pretty' }}
+              >
+                {note}
+              </p>
+            ))}
+            <p style={{ margin: '12px 0 0', fontFamily: font.mono, fontSize: 11.5, color: c.slate }}>
+              score {String(original.score)} · auto-rejected below {String(original.rejectFloor)} ·
+              auto-qualified at {String(original.qualifyThreshold)}
+            </p>
+          </div>
+        ) : (
         <div
           style={{
             marginTop: 20,
@@ -185,6 +212,7 @@ export function Queue({
             </div>
           ))}
         </div>
+        )}
 
         {(original.warnings ?? []).map((w) => (
           <p key={w} style={{ margin: '14px 0 0', fontSize: 12, color: '#FFB648', lineHeight: 1.5 }}>
@@ -197,7 +225,7 @@ export function Queue({
       <section style={{ ...glass, padding: 24, position: 'sticky', top: 20 }}>
         <span style={eyebrow}>Evidence</span>
 
-        {topReview ? (
+        {!borderline && topReview ? (
           <>
             <blockquote
               style={{
@@ -226,9 +254,9 @@ export function Queue({
               Internal only. The script paraphrases this and must never quote it.
             </p>
           </>
-        ) : (
+        ) : !borderline ? (
           <p style={{ margin: '14px 0 0', fontSize: 13, color: c.slate }}>No review evidence attached.</p>
-        )}
+        ) : null}
 
         {high > 0 && (
           <div style={{ marginTop: 22, paddingTop: 18, borderTop: `1px solid ${c.hairline}` }}>
@@ -316,8 +344,18 @@ export function Queue({
             {edited ? 'Approve with edits' : 'Approve'}
           </button>
           <p style={{ margin: '10px 0 0', fontSize: 11.5, color: c.slate, textAlign: 'center' }}>
-            Moves this business to <span style={{ fontFamily: font.mono }}>audited</span>. Nothing sends —
-            sending arrives with WP-9.
+            {borderline ? (
+              <>
+                Records your judgment — the business stays <span style={{ fontFamily: font.mono }}>discovered</span>.
+                Drag it to <span style={{ fontFamily: font.mono }}>qualified</span> on the Pipeline board if you
+                want it audited.
+              </>
+            ) : (
+              <>
+                Moves this business to <span style={{ fontFamily: font.mono }}>audited</span>. Nothing sends —
+                sending arrives with WP-9.
+              </>
+            )}
           </p>
 
           <div style={{ display: 'flex', gap: 8, marginTop: 22 }}>
