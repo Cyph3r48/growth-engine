@@ -92,3 +92,7 @@ packages/dashboard/dist/
 # Session-scoped coordination file and local backups - not repo state.
 TASKS.md
 *.bak
+
+# --- operator journals (session state about real leads — local-only, never committed) ---
+MEMORY.md
+STATUS.md

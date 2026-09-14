@@ -7,7 +7,7 @@ it touches, acceptance criteria you can actually check, and an explicit out-of-s
 and let it finish that WP before starting the next. Don't hand it three at once — the
 acceptance criteria are what keep it honest, and they only work one at a time.
 
-Read `MEMORY.md` for current state, then `docs/ARCHITECTURE.md`. The core/adapter split
+Read `MEMORY.md` (the local journal, beside the clone) for current state, then `docs/ARCHITECTURE.md`. The core/adapter split
 there is not a suggestion; several WPs below only make sense in that shape.
 
 **WP-1 through WP-6 are specified in detail — they end at the Phase 1 goal: 10–15 HVAC

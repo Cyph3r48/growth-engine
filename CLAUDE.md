@@ -6,9 +6,12 @@ generate a personalized video → outreach → track → upsell.
 
 Subject to Change: Not a product. Internal use only. Do not add multi-tenancy, billing, or public signup.
 
-**Read `MEMORY.md` first.** It records what actually exists right now, which is much less
-than this file describes. `STATUS.md` is its one-screen summary — build status, blockers,
-what's next — and MEMORY.md wins wherever they disagree. Then `docs/BUILD_SPEC.md` for the architecture and
+**Read the local journals first if present.** `MEMORY.md` (beside the clone, gitignored —
+never committed, it carries session state about real leads) records what actually exists right
+now, which is much less than this file describes. `STATUS.md` is its one-screen summary —
+build status, blockers, what's next — and MEMORY.md wins wherever they disagree. On a fresh
+clone with no journals beside it, treat `docs/BUILD_SPEC.md` as the architecture and the
+README as the entry point. Then `docs/BUILD_SPEC.md` for the architecture and
 `docs/BUILD_PLAN.md` for the current work package. Don't infer the architecture from the
 code — it's barely built.
 
@@ -81,7 +84,8 @@ Render work never runs on VPS A. A 1080p render will starve Postgres.
 
 ## Money and safety guardrails
 
-**These are the spec, not a description of existing code.** Check `MEMORY.md` for which
+**These are the spec, not a description of existing code.** Check `MEMORY.md` (the local
+journal, beside the clone) for which
 are built. Every one lives in `packages/core`, below the adapter fork — never in a route
 handler, a React component, or an MCP tool. Don't work around them; extend them if
 they're wrong.

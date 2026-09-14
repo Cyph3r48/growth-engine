@@ -48,7 +48,10 @@ Docs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ·
 [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) ·
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) ·
 [`docs/AGENT_COMPLIANCE.md`](docs/AGENT_COMPLIANCE.md) ·
-[`STATUS.md`](STATUS.md) (the one-screen scan) · [`MEMORY.md`](MEMORY.md) (invariants + session log, the authority)
+The operator's journals — `MEMORY.md` (invariants + session log, the authority) and
+`STATUS.md` (the one-screen scan) — are **local-only** and deliberately never committed:
+they carry session state about real leads. On the operator's box they sit beside the clone
+(gitignored).
 
 ## Run it locally
 

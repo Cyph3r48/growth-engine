@@ -6,7 +6,7 @@ rather than deleted, because the reasoning is what stops them coming back. Every
 still marked *Gap* is open and lives in WP-15 or a later WP.
 
 Audit date **2026-08-21**, against the seven specs in `Growth_Engine_Build/Agents/`
-(outside the repo). Read with `MEMORY.md` — that says what exists, this says whether what
+(outside the repo). Read with `MEMORY.md` (the local journal, beside the clone) — that says what exists, this says whether what
 exists matches what was asked for.
 
 Verdicts are evidence-backed: every gap below was checked against code, not recalled.
@@ -33,7 +33,7 @@ Scoring weights match the spec exactly: recency 40, count fit 25 (peaking 20–4
 quality 20, website gap 15, output 0–100. Target definition, Places search → dedupe →
 Details on survivors, website gap check, ranked batch sized to capacity — all present.
 
-Two things beyond spec, both deliberate and recorded in `MEMORY.md`: site-age scoring, and
+Two things beyond spec, both deliberate and recorded in the local `MEMORY.md` journal: site-age scoring, and
 the disqualifying veto on rating quality (the spec asks that a business with recent 1–2
 star complaints be caught; a 20% weighted deduction let one qualify at 77, so it became a
 veto).
