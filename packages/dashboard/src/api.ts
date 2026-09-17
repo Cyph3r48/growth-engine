@@ -224,6 +224,8 @@ export const api = {
   getActivity: () =>
     request<{ activity: ActivityRow[]; jobs: Job[]; paused: boolean }>('/api/activity'),
 
+  getAgents: () => request<{ paused: boolean }>('/api/agents'),
+
   setPaused: (paused: boolean) =>
     request<{ paused: boolean }>('/api/agents/pause', {
       method: 'POST',

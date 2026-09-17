@@ -126,6 +126,8 @@ app.get('/api/jobs', async (request) => {
  * work on every box, not just this one — which is the whole reason it had to wait for
  * the job queue to exist before it could mean anything.
  */
+app.get('/api/agents', async () => ({ paused: await agentsPaused(WORKSPACE) }));
+
 app.post('/api/agents/pause', async (request, reply) => {
   const { paused } = request.body as { paused?: boolean };
   if (typeof paused !== 'boolean') {

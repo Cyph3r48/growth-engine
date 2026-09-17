@@ -7,7 +7,8 @@
  * someone opens fifteen times a day tiring to use.
  */
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from './api';
 import { c, font, glass, displayTitle } from './theme';
 
 const NAV = [
@@ -145,6 +146,30 @@ export function Shell({
 function TopBar({ pending, spend, ceiling }: { pending: number; spend: number; ceiling: number }) {
   const used = ceiling > 0 ? Math.min(1, spend / ceiling) : 0;
   const over = used >= 0.8;
+  const [paused, setPaused] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // The preview build runs with no API behind it: a failed read leaves the default
+  // (not paused) and stays silent. Only a failed action surfaces anything.
+  useEffect(() => {
+    api.getAgents().then(
+      (data) => setPaused(data.paused),
+      () => {},
+    );
+  }, []);
+
+  const toggle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setPaused((await api.setPaused(!paused)).paused);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <header
@@ -177,24 +202,30 @@ function TopBar({ pending, spend, ceiling }: { pending: number; spend: number; c
         {pending} pending
       </span>
 
-      <button
-        onClick={() =>
-          alert(
-            'Not wired up yet.\n\nEvery agent currently runs synchronously from a CLI command, so Ctrl-C is the kill switch. This becomes real when the job queue lands and work outlives the terminal (WP-7).',
-          )
-        }
-        style={{
-          marginLeft: 'auto',
-          fontSize: 12.5,
-          padding: '7px 14px',
-          borderRadius: 8,
-          background: 'rgba(255,255,255,.05)',
-          border: `1px solid ${c.line}`,
-          color: c.slate,
-        }}
-      >
-        Stop all agents
-      </button>
+      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <button
+          onClick={() => void toggle()}
+          disabled={busy}
+          title={paused ? 'Resume every agent' : 'Stop every agent claiming new work'}
+          style={{
+            fontSize: 12.5,
+            padding: '7px 14px',
+            borderRadius: 8,
+            cursor: busy ? 'wait' : 'pointer',
+            opacity: busy ? 0.6 : 1,
+            // Alert state, in the same palette the Activity banner uses — visible,
+            // not screaming.
+            background: paused ? 'rgba(232,106,124,.08)' : 'rgba(255,255,255,.05)',
+            border: `1px solid ${paused ? 'rgba(232,106,124,.45)' : c.line}`,
+            color: paused ? '#F7C6CD' : c.slate,
+          }}
+        >
+          {paused ? 'Agents paused — resume' : 'Stop all agents'}
+        </button>
+        {error && (
+          <span style={{ fontSize: 11, color: '#F7C6CD', whiteSpace: 'nowrap' }}>{error}</span>
+        )}
+      </div>
     </header>
   );
 }
