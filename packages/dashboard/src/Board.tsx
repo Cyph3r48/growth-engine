@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from 'react';
 import { api, type PipelineCard } from './api';
-import { c, font } from './theme';
+import { c } from './theme';
 import { Empty, Panel, Pill, ScreenTitle, button, mono, relative } from './ui';
 
 /** The live pipeline, in order. */
@@ -90,10 +90,7 @@ export function Board({ onError }: { onError: (message: string | null) => void }
         }
       >
         {cards.length === 0 ? (
-          <Empty>
-            Run <code style={{ fontFamily: font.mono, color: c.lilac }}>npm run discover hvac</code> to
-            fill this.
-          </Empty>
+          <Empty>A discovery run fills this board.</Empty>
         ) : (
           <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 6 }}>
             {COLUMNS.map((stage) => (

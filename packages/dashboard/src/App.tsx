@@ -132,8 +132,7 @@ function QueueClear() {
       <p style={{ margin: '10px 0 0', fontSize: 13.5, color: c.slate, lineHeight: 1.6 }}>
         Nothing is waiting on you.
         <br />
-        Run <code style={{ fontFamily: font.mono, color: c.lilac }}>npm run discover hvac</code>, then{' '}
-        <code style={{ fontFamily: font.mono, color: c.lilac }}>npm run audit -- --all</code>.
+        New audits, offers, and video drafts land here for your judgment.
       </p>
     </div>
   );
