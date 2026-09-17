@@ -85,6 +85,7 @@ export {
   getSegmentPerformance,
   getWatchVsReply,
   getActivityFeed,
+  getStageAverages,
   funnelStages,
   allStages,
   type FunnelStep,
@@ -92,4 +93,16 @@ export {
   type SegmentPerformance,
   type WatchBand,
   type ActivityRow,
+  type StageAverage,
 } from './performance.js';
+
+export {
+  setClientAccount,
+  recordOfferOutcome,
+  BILLING_STATUSES,
+  OFFER_OUTCOMES,
+  type AccountUpdate,
+  type AccountRecord,
+  type BillingStatus,
+  type OfferOutcome,
+} from './accounts.js';

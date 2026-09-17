@@ -31,7 +31,7 @@ import {
 import { makeDetailsLimiter, DetailsLimitReached } from '../src/integrations/places.js';
 import { checkWebsite } from '../src/lib/website-check.js';
 import { detectFinding, containsQuotedReview } from '../src/lib/findings.js';
-import { generateScript, toScriptOutput, type ScriptInput } from '../src/integrations/anthropic.js';
+import { generateScript, toScriptOutput, draftOfferCopy, type ScriptInput } from '../src/integrations/anthropic.js';
 import { summariseHours, afterHoursClaimBlocked, UNKNOWN_HOURS } from '../src/lib/hours.js';
 import {
   BenchmarksUnverifiedError, getVertical, upsertVerticalOverride, assertBenchmarksVerified,
@@ -1922,51 +1922,336 @@ async function main(): Promise<void> {
     assert.equal(await stageOf(ws, small), 'client', 'below the baseline floor — noise, not churn');
   });
 
-  console.log('\nupsell');
-
-  await t('a long-tenured receptionist-only client gets an offer, in the queue', async () => {
+  await t('what billing says is a churn signal a phone system cannot see', async () => {
     const ws = await makeWorkspace();
-    const ripe = `place-ripe-${randomUUID().slice(0, 6)}`;
-    await seedAt(ws, ripe, 'client', {
-      client_since: new Date(Date.now() - 200 * 86400000),
-      plan: 'receptionist',
-    });
-    await pool.query(
-      `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at, after_hours, booked)
-       SELECT (SELECT id FROM workspaces WHERE slug = $1), $2, gen_random_uuid()::text,
-              now() - interval '5 days', (i % 3 = 0), (i % 4 = 0)
-         FROM generate_series(1, 12) i`,
-      [ws, ripe],
-    );
+    const failed = `place-failed-${randomUUID().slice(0, 6)}`;
+    const cancelled = `place-cancelled-${randomUUID().slice(0, 6)}`;
+    const fine = `place-fine-${randomUUID().slice(0, 6)}`;
 
-    const result = await withWorkspace(ws, () => runUpsellSweep());
-    assert.equal(result.proposed.length, 1);
-    assert.equal(result.proposed[0]!.calls, 12);
-    assert.equal(await stageOf(ws, ripe), 'upsell_targeted');
+    await seedAt(ws, failed, 'client', { billing_status: 'failed' });
+    await seedAt(ws, cancelled, 'client', { billing_status: 'cancelled' });
+    await seedAt(ws, fine, 'client');
 
-    // It proposes; it never sends.
-    const approval = await withWorkspace(ws, () => getApproval(result.proposed[0]!.approvalId));
-    assert.equal(approval?.kind, 'upsell_offer');
-    assert.equal(approval?.status, 'pending');
-
-    // Running again must not stack a second offer on the same client.
-    const again = await withWorkspace(ws, () => runUpsellSweep());
-    assert.equal(again.proposed.length, 0);
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    assert.ok(result.churnRisk.includes(failed), 'a failed payment moves the card');
+    assert.ok(result.churnRisk.includes(cancelled), 'a cancellation request moves the card');
+    assert.equal(await stageOf(ws, fine), 'client', 'a current payer is not flagged');
+    assert.equal(await stageOf(ws, failed), 'churn_risk');
+    assert.equal(await stageOf(ws, cancelled), 'churn_risk');
   });
 
-  await t('a client with no usage is never sent a usage-based offer', async () => {
+  await t('a client matching both churn rules is flagged once, and the sweep survives', async () => {
     const ws = await makeWorkspace();
-    const silent = `place-nousage-${randomUUID().slice(0, 6)}`;
-    await seedAt(ws, silent, 'client', {
-      client_since: new Date(Date.now() - 200 * 86400000),
-      plan: 'receptionist',
-    });
+    const both = `place-bothchurn-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, both, 'client', { billing_status: 'failed' });
+    // Every call inside the baseline window (60–30 days ago), none since: the
+    // call-volume rule fires, and billing says failed, so the account rule fires too.
+    await pool.query(
+      `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at)
+       SELECT (SELECT id FROM workspaces WHERE slug = $1), $2, gen_random_uuid()::text,
+              now() - interval '45 days'
+         FROM generate_series(1, 24)`,
+      [ws, both],
+    );
 
-    // "Your receptionist handled 0 calls, want to spend more?" is the one version of
-    // this message that loses the client you already have.
-    const result = await withWorkspace(ws, () => runUpsellSweep());
-    assert.equal(result.proposed.length, 0);
-    assert.equal(await stageOf(ws, silent), 'client');
+    const result = await withWorkspace(ws, () => runLifecycleSweep());
+    assert.equal(result.churnRisk.filter((p) => p === both).length, 1, 'flagged once, not twice');
+    assert.equal(await stageOf(ws, both), 'churn_risk');
+  });
+
+  console.log('\nupsell');
+
+  // The sweep drafts offer copy through the LLM path, so like the LLM tests above these
+  // must be hermetic: ambient provider env would send the suite to a live endpoint.
+  const hermeticLLM = () => {
+    const prior = snapshotLLMEnv();
+    for (const k of LLM_ENV_KEYS) delete process.env[k];
+    return () => restoreLLMEnv(prior);
+  };
+
+  await t('a long-tenured receptionist-only client gets an offer, in the queue', async () => {
+    const restore = hermeticLLM();
+    try {
+      const ws = await makeWorkspace();
+      const ripe = `place-ripe-${randomUUID().slice(0, 6)}`;
+      await seedAt(ws, ripe, 'client', {
+        client_since: new Date(Date.now() - 200 * 86400000),
+        plan: 'receptionist',
+      });
+      await pool.query(
+        `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at, after_hours, booked)
+         SELECT (SELECT id FROM workspaces WHERE slug = $1), $2, gen_random_uuid()::text,
+                now() - interval '5 days', (i % 3 = 0), (i % 4 = 0)
+           FROM generate_series(1, 12) i`,
+        [ws, ripe],
+      );
+
+      const result = await withWorkspace(ws, () => services.runUpsellSweep(ws));
+      assert.equal(result.proposed.length, 1);
+      assert.equal(result.proposed[0]!.rule, 'receptionist_tenure');
+      assert.equal(result.proposed[0]!.calls, 12);
+      assert.equal(await stageOf(ws, ripe), 'upsell_targeted');
+
+      // It proposes; it never sends.
+      const approval = await withWorkspace(ws, () => getApproval(result.proposed[0]!.approvalId));
+      assert.equal(approval?.kind, 'upsell_offer');
+      assert.equal(approval?.status, 'pending');
+
+      // Running again must not stack a second offer on the same client.
+      const again = await withWorkspace(ws, () => services.runUpsellSweep(ws));
+      assert.equal(again.proposed.length, 0);
+    } finally {
+      restore();
+    }
+  });
+
+  await t('a silent client gets a check-in, not a zero-usage pitch', async () => {
+    const restore = hermeticLLM();
+    try {
+      const ws = await makeWorkspace();
+      const silent = `place-nousage-${randomUUID().slice(0, 6)}`;
+      await seedAt(ws, silent, 'client', {
+        client_since: new Date(Date.now() - 200 * 86400000),
+        plan: 'receptionist',
+      });
+
+      // "Your receptionist handled 0 calls, want to spend more?" is the one version of
+      // this message that loses the client you already have. The gone-quiet rule reaches
+      // out about the silence instead — and never mentions a number the client knows is 0.
+      const result = await withWorkspace(ws, () => services.runUpsellSweep(ws));
+      assert.equal(result.proposed.length, 1);
+      assert.equal(result.proposed[0]!.rule, 'gone_quiet');
+      const approval = await withWorkspace(ws, () => getApproval(result.proposed[0]!.approvalId));
+      assert.equal(approval?.payload.offer, 'check_in');
+      assert.ok(
+        String(approval?.payload.talkingPoint).includes('quiet'),
+        'the fact sentence is about the silence, not a zero',
+      );
+      assert.ok(!String(approval?.payload.talkingPoint).includes('handled 0 calls'));
+    } finally {
+      restore();
+    }
+  });
+
+  await t('a renewal inside the window proposes a check-in before it', async () => {
+    const restore = hermeticLLM();
+    try {
+      const ws = await makeWorkspace();
+      const renewing = `place-renewing-${randomUUID().slice(0, 6)}`;
+      // Young client with live calls: no tenure and no silence — the ONLY reason to
+      // reach out is the renewal date itself.
+      await seedAt(ws, renewing, 'client', {
+        client_since: new Date(Date.now() - 10 * 86400000),
+        plan: 'receptionist',
+        renewal_at: new Date(Date.now() + 20 * 86400000),
+      });
+      await pool.query(
+        `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at)
+         VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, gen_random_uuid()::text, now())`,
+        [ws, renewing],
+      );
+
+      const result = await withWorkspace(ws, () => services.runUpsellSweep(ws));
+      assert.equal(result.proposed.length, 1);
+      assert.equal(result.proposed[0]!.rule, 'renewal_approaching');
+      const approval = await withWorkspace(ws, () => getApproval(result.proposed[0]!.approvalId));
+      assert.equal(approval?.payload.offer, 'renewal_check_in');
+    } finally {
+      restore();
+    }
+  });
+
+  await t('offer copy degrades to the fact sentence with the reason, never blocks', async () => {
+    const restore = hermeticLLM();
+    try {
+      const ws = await makeWorkspace();
+      const out = await withWorkspace(ws, () =>
+        draftOfferCopy({
+          businessName: 'Test Co',
+          offerKind: 'check_in',
+          plan: 'receptionist',
+          factSentence: 'It has been quiet.',
+        }),
+      );
+      assert.equal(out.generator, 'template');
+      assert.equal(out.text, '');
+      assert.match(out.fallbackReason ?? '', /no provider/);
+    } finally {
+      restore();
+    }
+  });
+
+  await t('model-drafted copy rides along when a provider answers', async () => {
+    const restore = hermeticLLM();
+    const priorFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Just checking in — it has been a while since we heard your phone ring.' } }],
+        }),
+      )) as typeof fetch;
+    try {
+      process.env.LLM_PROVIDER = 'ollama';
+      process.env.OLLAMA_API_KEY = 'test-key';
+
+      const ws = await makeWorkspace();
+      const quiet = `place-copytest-${randomUUID().slice(0, 6)}`;
+      await seedAt(ws, quiet, 'client', {
+        client_since: new Date(Date.now() - 200 * 86400000),
+        plan: 'receptionist',
+      });
+
+      const result = await withWorkspace(ws, () => services.runUpsellSweep(ws));
+      assert.equal(result.proposed.length, 1);
+      const approval = await withWorkspace(ws, () => getApproval(result.proposed[0]!.approvalId));
+      assert.equal(approval?.payload.copyGenerator, 'ollama');
+      assert.match(String(approval?.payload.draftedCopy), /checking in/);
+      // The fact sentence stays ours — computed, not generated.
+      assert.ok(String(approval?.payload.talkingPoint).includes('quiet'));
+    } finally {
+      globalThis.fetch = priorFetch;
+      restore();
+    }
+  });
+
+  await t('offer outcomes are the client\u2019s answer, not our approval', async () => {
+    const restore = hermeticLLM();
+    try {
+      const ws = await makeWorkspace();
+      const taker = `place-taker-${randomUUID().slice(0, 6)}`;
+      const decliner = `place-decliner-${randomUUID().slice(0, 6)}`;
+      for (const placeId of [taker, decliner]) {
+        await seedAt(ws, placeId, 'client', {
+          client_since: new Date(Date.now() - 200 * 86400000),
+          plan: 'receptionist',
+        });
+        await pool.query(
+          `INSERT INTO client_call_events (workspace_id, place_id, provider_call_id, started_at)
+           VALUES ((SELECT id FROM workspaces WHERE slug = $1), $2, gen_random_uuid()::text, now())`,
+          [ws, placeId],
+        );
+      }
+
+      const sweep = await withWorkspace(ws, () => services.runUpsellSweep(ws));
+      assert.equal(sweep.proposed.length, 2);
+      const byPlace = new Map(sweep.proposed.map((p) => [p.placeId, p.approvalId]));
+
+      // An offer only has a client answer once the operator chose to make it.
+      await assert.rejects(
+        () => withWorkspace(ws, () => services.recordOfferOutcome(ws, byPlace.get(taker)!, 'accepted')),
+        /did not approve/,
+      );
+
+      await withWorkspace(ws, () => services.approveItem(ws, byPlace.get(taker)!, { by: 'test' }));
+      await withWorkspace(ws, () => services.approveItem(ws, byPlace.get(decliner)!, { by: 'test' }));
+
+      const accepted = await withWorkspace(ws, () =>
+        services.recordOfferOutcome(ws, byPlace.get(taker)!, 'accepted'),
+      );
+      assert.equal(accepted.transition?.to, 'expanded');
+      assert.equal(await stageOf(ws, taker), 'expanded');
+
+      const declined = await withWorkspace(ws, () =>
+        services.recordOfferOutcome(ws, byPlace.get(decliner)!, 'declined'),
+      );
+      assert.equal(declined.transition?.to, 'client');
+      assert.equal(await stageOf(ws, decliner), 'client');
+
+      // One answer, ever — the client is not polled until the answer changes.
+      await assert.rejects(
+        () => withWorkspace(ws, () => services.recordOfferOutcome(ws, byPlace.get(taker)!, 'declined')),
+        /already recorded/,
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  await t('the account record records what billing says', async () => {
+    const ws = await makeWorkspace();
+    const client = `place-account-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, client, 'client');
+
+    await withWorkspace(ws, () =>
+      services.setClientAccount(ws, client, {
+        plan: 'receptionist',
+        mrr: 199,
+        renewalAt: '2027-09-09',
+        billingStatus: 'failed',
+      }),
+    );
+
+    const read = await withWorkspace(ws, () => services.setClientAccount(ws, client, {}));
+    assert.equal(read.plan, 'receptionist');
+    assert.equal(read.mrr, 199);
+    assert.equal(read.renewalAt, '2027-09-09');
+    assert.equal(read.billingStatus, 'failed');
+
+    await assert.rejects(
+      () => withWorkspace(ws, () => services.setClientAccount(ws, client, { billingStatus: 'paused' as never })),
+      /Unknown billing status/,
+    );
+    await assert.rejects(
+      () => withWorkspace(ws, () => services.setClientAccount(ws, client, { renewalAt: 'next Tuesday' })),
+      /ISO date/,
+    );
+  });
+
+  await t('an explicit null clears a field; omitted fields survive', async () => {
+    const ws = await makeWorkspace();
+    const place = `place-clear-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, place, 'client');
+
+    await withWorkspace(ws, () =>
+      services.setClientAccount(ws, place, {
+        plan: 'receptionist',
+        mrr: 199,
+        renewalAt: '2027-09-09',
+      }),
+    );
+
+    // plan and renewal date are cleared on purpose; mrr is omitted and must survive.
+    const cleared = await withWorkspace(ws, () =>
+      services.setClientAccount(ws, place, { plan: null, renewalAt: null }),
+    );
+    assert.equal(cleared.plan, null, 'explicit null clears the plan');
+    assert.equal(cleared.renewalAt, null, 'explicit null clears the renewal date');
+    assert.equal(cleared.mrr, 199, 'an omitted field keeps its value');
+  });
+
+  await t('outcomes are recorded on upsell offers, not on other approvals', async () => {
+    const ws = await makeWorkspace();
+    const place = `place-notoffer-${randomUUID().slice(0, 6)}`;
+    await seedAt(ws, place, 'client');
+    const id = await withWorkspace(ws, () =>
+      createApproval({ kind: 'outreach_message', placeId: place, payload: {} }),
+    );
+    await withWorkspace(ws, () => services.approveItem(ws, id, { by: 'test' }));
+    await assert.rejects(
+      () => withWorkspace(ws, () => services.recordOfferOutcome(ws, id, 'accepted')),
+      /upsell offers/,
+    );
+  });
+
+  await t('average time in stage reads from the transitions', async () => {
+    const ws = await makeWorkspace();
+    const mover = `place-stages-${randomUUID().slice(0, 6)}`;
+    const wid = `(SELECT id FROM workspaces WHERE slug = '${ws}')`;
+    // The transitions table has an FK on (workspace_id, place_id) — the business must
+    // exist before it can move.
+    await makeBusiness(mover, { slug: ws, stage: 'audited' });
+    // Entered qualified 30d ago, left for audited 20d ago: 10 days in qualified.
+    await pool.query(
+      `INSERT INTO stage_transitions (workspace_id, place_id, from_stage, to_stage, actor, created_at)
+       VALUES (${wid}, '${mover}', 'discovered', 'qualified', 'test', now() - interval '30 days'),
+              (${wid}, '${mover}', 'qualified', 'audited', 'test', now() - interval '20 days')`,
+    );
+
+    const averages = await services.getStageAverages(ws);
+    const qualified = averages.find((a) => a.stage === 'qualified');
+    assert.ok(qualified, 'qualified appears');
+    assert.equal(qualified!.moves, 1);
+    assert.ok(Math.abs(qualified!.avgDays - 10) < 0.5, `about 10 days in qualified, got ${qualified!.avgDays}`);
   });
 
   console.log('\nvapi');

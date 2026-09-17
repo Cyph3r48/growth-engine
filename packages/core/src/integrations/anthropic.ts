@@ -394,3 +394,132 @@ export function offlineScript(input: ScriptInput): ScriptOutput {
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+// --- offer copy (WP-15) ------------------------------------------------------------
+//
+// The Upsell spec's split, same as the audit's: the model writes prose, the numbers
+// stay computed. The fact sentence (real usage, real dates) is built by the upsell
+// agent and never passes through the model; the model writes only the sentences
+// around it. Any failure — refusal included — degrades to the fact sentence with the
+// reason recorded: an offer is a draft for a human, and the fact is the part that
+// works. A model's judgement call on a script is loud; on an offer draft it is a note.
+// Cost and tokens travel with the copy, same as the audit's: the free tier is
+// honestly $0 with tokens still recorded, and a metered path carries real numbers.
+
+export interface OfferCopyInput {
+  businessName: string;
+  offerKind: 'website_bundle' | 'renewal_check_in' | 'check_in';
+  plan: string | null;
+  /** The computed fact sentence with the client's own numbers. Built by the caller. */
+  factSentence: string;
+}
+
+export interface OfferCopyOutput {
+  /** The prose around the fact sentence; empty when no provider produced copy. */
+  text: string;
+  generator: 'claude' | 'ollama' | 'template';
+  /** What the provider's tokens cost, by the audit's price map — honestly 0 on the free tier. */
+  costUsd: number;
+  tokens: number;
+  fallbackReason?: string;
+}
+
+const OFFER_COPY_SYSTEM = `You draft one short paragraph for an existing client of a small local-business agency.
+The paragraph goes to the business owner, by email, from a person they know. It is warm,
+specific and brief — two or three sentences at most. You are given one fact sentence
+that already contains the client's real numbers. NEVER restate, alter or invent numbers,
+percentages, dates or prices. Write around the fact sentence: acknowledge what the fact
+shows, connect it to why you are reaching out now, and close with a soft no-pressure
+ask. No marketing language, no exclamation marks, no "we value your business".`;
+
+function offerCopyPrompt(input: OfferCopyInput): string {
+  const goal =
+    input.offerKind === 'website_bundle'
+      ? 'the owner is on a receptionist-only plan; the agency also builds websites that let callers self-serve after hours, and this is the natural moment to raise it because of the fact below'
+      : input.offerKind === 'renewal_check_in'
+        ? 'the owner\u2019s renewal is coming up; the agency wants a human check-in before it, informed by the fact below'
+        : 'things have gone quiet; the agency wants a check-in that shows it noticed and does not pretend otherwise, informed by the fact below';
+  return [
+    `Client: ${input.businessName}`,
+    input.plan ? `Current plan: ${input.plan}` : null,
+    `Why reaching out: ${goal}`,
+    `The fact sentence (yours to reference, never to restate or modify): "${input.factSentence}"`,
+    '',
+    'Write the paragraph. Plain text, no subject line, no sign-off.',
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+}
+
+export async function draftOfferCopy(input: OfferCopyInput): Promise<OfferCopyOutput> {
+  if (!(await llmConfigured())) {
+    return { text: '', generator: 'template', costUsd: 0, tokens: 0, fallbackReason: 'no provider configured' };
+  }
+  const provider = (await getSetting('LLM_PROVIDER')) ?? 'anthropic';
+
+  const fail = (reason: string): OfferCopyOutput => ({
+    text: '',
+    generator: 'template',
+    costUsd: 0,
+    tokens: 0,
+    fallbackReason: reason,
+  });
+
+  try {
+    if (provider === 'ollama') {
+      const apiKey = await getSetting('OLLAMA_API_KEY');
+      const model = (await getSetting('OLLAMA_MODEL')) ?? DEFAULT_OLLAMA_MODEL;
+      if (config.fixtureMode && !OLLAMA_FREE_TIER.includes(model)) {
+        return fail(`FIXTURE_MODE refuses the Ollama model "${model}" (not free tier)`);
+      }
+      const response = await fetch(`${OLLAMA_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model,
+          max_tokens: 400,
+          messages: [
+            { role: 'system', content: OFFER_COPY_SYSTEM },
+            { role: 'user', content: offerCopyPrompt(input) },
+          ],
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) {
+        return fail(`Ollama Cloud ${model}: ${response.status}`);
+      }
+      const json = (await response.json()) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { total_tokens?: number };
+      };
+      const content = json.choices?.[0]?.message?.content?.trim();
+      if (!content) return fail('Ollama returned no message content');
+      // The flash tier is free: cost is honestly 0 and tokens are still recorded,
+      // same as the audit path.
+      return { text: content, generator: 'ollama', costUsd: 0, tokens: json.usage?.total_tokens ?? 0 };
+    }
+
+    const apiKey = await getSetting('ANTHROPIC_API_KEY');
+    const client = new Anthropic({ apiKey: apiKey! });
+    const response = await client.messages.create({
+      model: (await getSetting('ANTHROPIC_MODEL')) ?? DEFAULT_MODEL,
+      max_tokens: 400,
+      system: OFFER_COPY_SYSTEM,
+      messages: [{ role: 'user', content: offerCopyPrompt(input) }],
+    });
+    const block = response.content.find((b) => b.type === 'text');
+    if (!block || block.type !== 'text') return fail('Claude returned no text block');
+    const text = block.text.trim();
+    if (!text) return fail('Claude returned empty copy');
+    const usage = response.usage;
+    const costUsd =
+      usage.input_tokens * PRICE_PER_TOKEN.input +
+      usage.output_tokens * PRICE_PER_TOKEN.output +
+      (usage.cache_read_input_tokens ?? 0) * PRICE_PER_TOKEN.cacheRead +
+      (usage.cache_creation_input_tokens ?? 0) * PRICE_PER_TOKEN.cacheWrite;
+    return { text, generator: 'claude', costUsd, tokens: usage.input_tokens + usage.output_tokens };
+  } catch (err) {
+    // Refusals included: an offer draft degrades with the reason, it does not block.
+    return fail(err instanceof Error ? (err.message.split('\n')[0] ?? err.message) : String(err));
+  }
+}

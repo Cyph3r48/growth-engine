@@ -205,3 +205,37 @@ export function funnelStages(): Stage[] {
 export function allStages(): Stage[] {
   return [...STAGES];
 }
+
+export interface StageAverage {
+  /** The stage being exited — "time in this stage", averaged across every business that left it. */
+  stage: Stage;
+  moves: number;
+  avgDays: number;
+}
+
+/**
+ * Average time in each stage, from the transitions table — the Planner's Cycle Review
+ * input (WP-15). A stage's clock starts when a business enters it (the previous
+ * transition) and stops when it leaves (the next transition); businesses still sitting
+ * in a stage contribute nothing, which is the honest number: how long things that
+ * DID move, took to move.
+ */
+export async function getStageAverages(workspace: string): Promise<StageAverage[]> {
+  return withWorkspace(workspace, async () =>
+    query<StageAverage>(
+      `SELECT from_stage AS stage,
+              count(*)::int AS moves,
+              round(avg(extract(epoch from (created_at - entered_at)) / 86400), 1)::float AS "avgDays"
+         FROM (
+           SELECT place_id, from_stage, created_at,
+                  lag(created_at) OVER (PARTITION BY place_id ORDER BY created_at) AS entered_at
+             FROM stage_transitions
+            WHERE workspace_id = $1
+         ) t
+        WHERE entered_at IS NOT NULL
+        GROUP BY from_stage
+        ORDER BY "avgDays" DESC`,
+      [currentWorkspaceId()],
+    ),
+  );
+}

@@ -20,7 +20,8 @@
     "import-leads": "tsx scripts/import-leads.ts",
     "tune-vertical": "tsx scripts/tune-vertical.ts",
     "set-budget": "tsx scripts/set-budget.ts",
-    "sweep": "tsx scripts/sweep.ts"
+    "sweep": "tsx scripts/sweep.ts",
+    "set-account": "tsx scripts/set-account.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

@@ -49,10 +49,18 @@ export interface SweepResult {
 
 export async function runLifecycleSweep(): Promise<SweepResult> {
   return tracked({ agent: 'lifecycle', action: 'sweep' }, async (ctx) => {
+    // Sequential, not parallel: both churn rules move the same card, and one business
+    // can match both (failed payment AND collapsed calls). The exclude set dedupes —
+    // a card moved by the call-volume rule is not re-moved by the billing rule.
+    const callVolume = await sweepClientHealth();
+    const account = await sweepAccountHealth(new Set(callVolume.flagged));
+    for (const s of [...callVolume.skipped, ...account.skipped]) {
+      ctx.note('churn_skipped', `${s.placeId}: ${s.reason}`);
+    }
     const result: SweepResult = {
       noResponse: await sweepSilentLeads(),
       reapproached: [],
-      churnRisk: await sweepClientHealth(),
+      churnRisk: [...callVolume.flagged, ...account.flagged],
       suppressedSkipped: [],
     };
 
@@ -155,7 +163,10 @@ async function sweepReapproach(): Promise<{ moved: string[]; skipped: string[] }
  * windows rather than an absolute number, because what counts as a normal month differs
  * by an order of magnitude between clients and there is no useful global threshold.
  */
-async function sweepClientHealth(): Promise<string[]> {
+async function sweepClientHealth(): Promise<{
+  flagged: string[];
+  skipped: Array<{ placeId: string; reason: string }>;
+}> {
   const workspaceId = currentWorkspaceId();
 
   const collapsed = await query<{ place_id: string; recent: number; baseline: number }>(
@@ -179,14 +190,64 @@ async function sweepClientHealth(): Promise<string[]> {
   );
 
   const flagged: string[] = [];
+  const skipped: Array<{ placeId: string; reason: string }> = [];
   for (const row of collapsed) {
-    await transitionStage(row.place_id, 'churn_risk', {
-      actor: 'lifecycle',
-      reason:
-        `calls fell from ${row.baseline} to ${row.recent} across two ` +
-        `${HEALTH.windowDays}-day windows`,
-    });
-    flagged.push(row.place_id);
+    // One bad card must not take down the sweep — skip it with the reason, move on.
+    try {
+      await transitionStage(row.place_id, 'churn_risk', {
+        actor: 'lifecycle',
+        reason:
+          `calls fell from ${row.baseline} to ${row.recent} across two ` +
+          `${HEALTH.windowDays}-day windows`,
+      });
+      flagged.push(row.place_id);
+    } catch (err) {
+      skipped.push({ placeId: row.place_id, reason: err instanceof Error ? err.message : String(err) });
+    }
   }
-  return flagged;
+  return { flagged, skipped };
+}
+
+/**
+ * `client` → `churn_risk` on what billing says: a cancellation request or a failed
+ * payment (WP-15). These are the two churn signals a phone system can never see —
+ * the operator records them on the account (setClientAccount), the sweep acts on them.
+ * `exclude` is what the other churn rule already flagged this run, so one business is
+ * never moved twice.
+ */
+async function sweepAccountHealth(
+  exclude: Set<string> = new Set(),
+): Promise<{
+  flagged: string[];
+  skipped: Array<{ placeId: string; reason: string }>;
+}> {
+  const workspaceId = currentWorkspaceId();
+
+  const rows = await query<{ place_id: string; billing_status: string }>(
+    `SELECT place_id, billing_status
+       FROM businesses
+      WHERE workspace_id = $1
+        AND stage = 'client'
+        AND billing_status IN ('cancelled', 'failed')`,
+    [workspaceId],
+  );
+
+  const flagged: string[] = [];
+  const skipped: Array<{ placeId: string; reason: string }> = [];
+  for (const row of rows) {
+    if (exclude.has(row.place_id)) continue;
+    try {
+      await transitionStage(row.place_id, 'churn_risk', {
+        actor: 'lifecycle',
+        reason:
+          row.billing_status === 'cancelled'
+            ? 'cancellation requested'
+            : 'payment failed',
+      });
+      flagged.push(row.place_id);
+    } catch (err) {
+      skipped.push({ placeId: row.place_id, reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return { flagged, skipped };
 }
